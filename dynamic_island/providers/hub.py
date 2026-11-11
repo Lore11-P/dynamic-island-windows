@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from .. import theme
+from ..shelf import FileShelf
+from .activities import ActivitiesProvider
+from .downloads import DownloadsProvider
+from .external_agents import ExternalAgentsProvider
+from .media import MediaProvider
+from .steam import SteamProvider
+
+
+class Hub(QObject):
+    changed = Signal()
+    notify = Signal(object)
+
+    def __init__(self, cfg: dict, demo: bool = False):
+        super().__init__()
+        self.cfg = cfg
+        self.demo = demo
+        self.media: dict | None = None
+        self.downloads: list[dict] = []
+        self.agents: list[dict] = []
+        self.shelf = FileShelf(int(cfg.get("max_files", 20)))
+        self.files = self.shelf.items()
+        self.shelf.changed.connect(self._on_shelf)
+        self._media_state: dict = {"active": None, "at": 0.0}
+        self._dl_items: list[dict] = []
+        self._steam_items: list[dict] = []
+        self._agent_items: list[dict] = []
+        self._external_items: list[dict] = []
+        self._providers: list = []
+        self._log = lambda *a: None
+
+        self.media_provider: MediaProvider | None = None
+        self.downloads_provider: DownloadsProvider | None = None
+        self.steam_provider: SteamProvider | None = None
+        self.agents_provider: ActivitiesProvider | None = None
+        self.external_provider: ExternalAgentsProvider | None = None
+
+        if demo:
+            self._load_demo()
+            return
+
+        self.media_provider = MediaProvider(cfg)
+        self.media_provider.updated.connect(self._on_media)
+        self._providers.append(self.media_provider)
+
+        if cfg.get("show_downloads", True):
+            self.downloads_provider = DownloadsProvider(cfg)
+            self.downloads_provider.updated.connect(self._on_downloads)
+            self.downloads_provider.completed.connect(self._on_completed)
+            self._providers.append(self.downloads_provider)
+
+        if cfg.get("show_steam", True):
+            self.steam_provider = SteamProvider(cfg)
+            self.steam_provider.updated.connect(self._on_steam)
+            self.steam_provider.completed.connect(self._on_completed)
+            self._providers.append(self.steam_provider)
+
+        if cfg.get("show_agents", True):
+            self.agents_provider = ActivitiesProvider(cfg)
+            self.agents_provider.updated.connect(self._on_agents)
+            self._providers.append(self.agents_provider)
+
+        if cfg.get("show_external_agents", True):
+            self.external_provider = ExternalAgentsProvider(cfg)
+            self.external_provider.updated.connect(self._on_external)
+            self._providers.append(self.external_provider)
+
+    def set_logger(self, fn) -> None:
+        self._log = fn
+        for p in self._providers:
+            try:
+                p.set_logger(fn)
+            except Exception:
+                pass
+
+    def start(self) -> None:
+        for p in self._providers:
+            try:
+                p.start()
+            except Exception as exc:
+                self._log(f"provider start failed: {exc}")
+
+    def stop(self) -> None:
+        for p in self._providers:
+            try:
+                p.stop()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ data
+    def _on_media(self, state: dict) -> None:
+        self._media_state = state
+        self._rebuild()
+
+    def _on_downloads(self, payload: dict) -> None:
+        self._dl_items = payload.get("items") or []
+        self._rebuild()
+
+    def _on_steam(self, payload: dict) -> None:
+        self._steam_items = payload.get("items") or []
+        self._rebuild()
+
+    def _on_agents(self, payload: dict) -> None:
+        self._agent_items = payload.get("sessions") or []
+        self._rebuild()
+
+    def _on_external(self, payload: dict) -> None:
+        self._external_items = payload.get("sessions") or []
+        self._rebuild()
+
+    def _on_shelf(self) -> None:
+        self.files = self.shelf.items()
+        self.changed.emit()
+
+    def add_files(self, paths) -> int:
+        return self.shelf.add(paths)
+
+    def clear_files(self) -> None:
+        self.shelf.clear()
+
+    def _on_completed(self, info: dict) -> None:
+        kind = info.get("kind", "download")
+        title = "Download Steam completato" if kind == "steam" else "Download completato"
+        self.notify.emit({
+            "kind": "complete",
+            "title": title,
+            "subtitle": info.get("name") or "",
+            "accent": theme.GREEN,
+            "path": info.get("path") or "",
+        })
+
+    def _rebuild(self) -> None:
+        active = (self._media_state or {}).get("active")
+        self.media = active if isinstance(active, dict) and active.get("title") else None
+
+        downloads: list[dict] = []
+        if self.cfg.get("show_steam", True):
+            for it in self._steam_items:
+                total = float(it.get("total") or 0)
+                downloaded = float(it.get("downloaded") or 0)
+                speed = float(it.get("speed") or 0)
+                progress = it.get("progress")
+                if it.get("queued"):
+                    subtitle = "Steam \u00b7 in coda"
+                elif progress is not None and total > 0:
+                    parts = ["Steam", f"{progress * 100:.0f}%"]
+                    if speed > 0:
+                        parts.append(theme.format_speed(speed))
+                    else:
+                        parts.append(f"{theme.format_bytes(downloaded)} / {theme.format_bytes(total)}")
+                    subtitle = " \u00b7 ".join(parts)
+                else:
+                    subtitle = f"Steam \u00b7 {theme.format_bytes(downloaded)}"
+                downloads.append({
+                    "id": it.get("id"),
+                    "kind": "steam",
+                    "name": it.get("name") or "Steam",
+                    "subtitle": subtitle,
+                    "progress": progress,
+                    "speed": speed,
+                    "downloaded": downloaded,
+                    "total": total,
+                    "path": it.get("path"),
+                    "accent": theme.ACCENT_STEAM,
+                })
+
+        if self.cfg.get("show_downloads", True):
+            for it in self._dl_items:
+                speed = float(it.get("speed") or 0)
+                size = float(it.get("bytes") or 0)
+                subtitle = "Download \u00b7 " + theme.format_bytes(size)
+                if speed > 0:
+                    subtitle += " \u00b7 " + theme.format_speed(speed)
+                downloads.append({
+                    "id": it.get("id"),
+                    "kind": "download",
+                    "name": it.get("name") or "Download",
+                    "subtitle": subtitle,
+                    "progress": None,
+                    "speed": speed,
+                    "downloaded": size,
+                    "total": 0.0,
+                    "path": it.get("path"),
+                    "accent": theme.ACCENT_DOWNLOAD,
+                })
+
+        downloads.sort(key=lambda d: (d["kind"] != "steam", -d.get("speed", 0.0)))
+        self.downloads = downloads
+
+        agents: list[dict] = []
+        if self.cfg.get("show_agents", True):
+            combined = list(self._agent_items) + list(self._external_items)
+            combined.sort(key=lambda s: s.get("last_activity") or 0, reverse=True)
+            for s in combined:
+                if not s.get("is_active"):
+                    continue
+                directory = s.get("directory") or ""
+                agents.append({
+                    "id": s.get("id"),
+                    "source": s.get("source") or "opencode",
+                    "title": s.get("title") or "Sessione",
+                    "agent": s.get("agent") or "agent",
+                    "activity": s.get("activity") or "working",
+                    "model": s.get("model") or "",
+                    "directory": directory,
+                    "todo": s.get("current_todo"),
+                    "todos_done": s.get("todos_done") or 0,
+                    "todos_total": s.get("todos_total") or 0,
+                    "elapsed": s.get("tool_elapsed_s"),
+                    "is_subagent": bool(s.get("is_subagent")),
+                    "accent": theme.ACCENT_AGENT,
+                })
+        self.agents = agents
+        self.changed.emit()
+
+    # ------------------------------------------------------------------ demo
+    def _load_demo(self) -> None:
+        self.media = {
+            "id": "demo",
+            "app": "Spotify",
+            "title": "Midnight City",
+            "artist": "M83",
+            "album": "Hurry Up, We're Dreaming",
+            "status": "Playing",
+            "positionSec": 83.0,
+            "durationSec": 244.0,
+            "thumb": None,
+        }
+        self._media_state = {"active": self.media, "at": 0.0}
+        self.downloads = [
+            {
+                "id": "steam:220200", "kind": "steam", "name": "Kerbal Space Program",
+                "subtitle": "Steam \u00b7 42% \u00b7 18.2 MB/s", "progress": 0.42,
+                "speed": 19.1e6, "downloaded": 1.9e9, "total": 4.5e9,
+                "path": "", "accent": theme.ACCENT_STEAM,
+            },
+            {
+                "id": "dl:blender", "kind": "download", "name": "blender-4.5.1-windows-x64.msi",
+                "subtitle": "Download \u00b7 184 MB \u00b7 6.2 MB/s", "progress": None,
+                "speed": 6.5e6, "downloaded": 184e6, "total": 0.0,
+                "path": "", "accent": theme.ACCENT_DOWNLOAD,
+            },
+        ]
+        self.agents = [
+            {
+                "id": "ses_demo", "title": "Rifattorizza il pannello impostazioni",
+                "agent": "build", "activity": "editing src/ui/island.py",
+                "model": "DeepSeek V4.1 Flash", "directory": "DynamicIsland",
+                "todo": "Aggiungere la modalit\u00e0 split",
+                "todos_done": 3, "todos_total": 7, "elapsed": 74.0,
+                "is_subagent": False, "accent": theme.ACCENT_AGENT,
+            },
+            {
+                "id": "ses_demo2", "title": "Analizza i log di Steam",
+                "agent": "explore", "activity": "searching web",
+                "model": "DeepSeek V4.1 Flash", "directory": "Downloads",
+                "todo": None, "todos_done": 0, "todos_total": 0, "elapsed": 12.0,
+                "is_subagent": True, "accent": theme.ACCENT_AGENT,
+            },
+        ]
+
+    def demo_tick(self, dt: float) -> None:
+        if not self.demo or not self.media:
+            return
+        self.media["positionSec"] = (float(self.media["positionSec"]) + dt) % float(
+            self.media["durationSec"] or 240.0)
+        self._media_state = {"active": self.media, "at": 0.0}
+
+    def position_now(self) -> float:
+        if self.demo and self.media:
+            return float(self.media.get("positionSec") or 0.0)
+        if self.media_provider:
+            return self.media_provider.position_now()
+        return 0.0

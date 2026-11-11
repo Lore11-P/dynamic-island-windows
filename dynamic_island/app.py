@@ -1,0 +1,264 @@
+﻿from __future__ import annotations
+
+import ctypes
+import logging
+import os
+import sys
+import traceback
+
+from PySide6.QtCore import QLockFile, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QIcon, QLinearGradient,
+                           QPainter, QPen, QPixmap)
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import config, theme
+from .providers.hub import Hub
+from .ui.island import Island
+
+SERVER_NAME = "DynamicIsland"
+QUNS_BUSY = 2
+QUNS_RUNNING_D3D_FULL_SCREEN = 3
+QUNS_PRESENTATION_MODE = 4
+
+
+def _setup_logging() -> None:
+    config.ensure_data_dir()
+    try:
+        logging.basicConfig(
+            filename=str(config.LOG_PATH),
+            filemode="a",
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+    def hook(exc_type, exc, tb):
+        logging.error("Unhandled exception:\n%s", "".join(traceback.format_exception(exc_type, exc, tb)))
+
+    sys.excepthook = hook
+
+
+def _log(msg: str) -> None:
+    logging.info(msg)
+
+
+def _tray_icon() -> QIcon:
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    rect = QRectF(6, 22, 52, 20)
+    grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    grad.setColorAt(0.0, QColor(28, 28, 32))
+    grad.setColorAt(1.0, QColor(3, 3, 5))
+    p.setPen(QPen(QColor(255, 255, 255, 120), 2.0))
+    p.setBrush(grad)
+    p.drawRoundedRect(rect, 10, 10)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(theme.ACCENT)
+    p.drawEllipse(QPointF(46, 32), 3.2, 3.2)
+    p.end()
+    return QIcon(pm)
+
+
+def _fullscreen_state() -> int:
+    try:
+        value = ctypes.c_int(0)
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(value))
+        return int(value.value)
+    except Exception:
+        return 5
+
+
+def main() -> None:
+    _setup_logging()
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    demo = "--demo" in sys.argv[1:]
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(config.APP_NAME)
+    app.setApplicationDisplayName(config.APP_NAME)
+    app.setQuitOnLastWindowClosed(False)
+
+    sock = QLocalSocket()
+    sock.connectToServer(SERVER_NAME)
+    if sock.waitForConnected(250):
+        try:
+            sock.write(b"show")
+            sock.flush()
+            sock.waitForBytesWritten(300)
+        except Exception:
+            pass
+        return
+
+    QLocalServer.removeServer(SERVER_NAME)
+    server = QLocalServer()
+    server.listen(SERVER_NAME)
+
+    lock = QLockFile(str(config.DATA_DIR / "island.lock"))
+    lock.setStaleLockTime(15000)
+    if not lock.tryLock(300):
+        _log("another instance holds the lock; exiting")
+        return
+
+    cfg = config.load_config()
+    hub = Hub(cfg, demo=demo)
+    island = Island(hub, cfg, demo=demo)
+    hub.set_logger(_log)
+    hub.start()
+
+    state = {"intent": True, "fs_hidden": False}
+
+    def show_island() -> None:
+        state["intent"] = True
+        state["fs_hidden"] = False
+        island.move_to(island.screen())
+        island.reveal()
+
+    def hide_island() -> None:
+        state["intent"] = False
+        state["fs_hidden"] = False
+        island.hide_by_user()
+
+    def toggle_island() -> None:
+        if island.isVisible() and state["intent"]:
+            hide_island()
+        else:
+            show_island()
+
+    def handle_connection() -> None:
+        while server.hasPendingConnections():
+            conn = server.nextPendingConnection()
+            if conn is None:
+                continue
+            conn.waitForReadyRead(200)
+            data = bytes(conn.readAll()).strip()
+            _log(f"socket command {data!r}")
+            if data == b"show":
+                show_island()
+            elif data == b"expand":
+                show_island()
+                island._expanded = True
+                island._pinned = True
+                island.update()
+            elif data == b"collapse":
+                island._expanded = False
+                island._pinned = False
+                island.update()
+            else:
+                toggle_island()
+            conn.disconnectFromServer()
+            conn.deleteLater()
+
+    server.newConnection.connect(handle_connection)
+
+    island.move_to()
+    island.reveal()
+
+    tray = QSystemTrayIcon(_tray_icon(), app)
+    tray.setToolTip(config.APP_NAME + " \u00b7 cursore in alto al centro per mostrarla")
+    menu = QMenu()
+
+    act_toggle = menu.addAction("Mostra / Nascondi")
+    act_toggle.triggered.connect(toggle_island)
+
+    def toggle_expand() -> None:
+        island._expanded = not island._expanded
+        island._pinned = island._expanded
+        island.update()
+
+    act_expand = menu.addAction("Espandi / Comprimi")
+    act_expand.triggered.connect(toggle_expand)
+
+    menu.addSeparator()
+
+    act_fs = menu.addAction("Nascondi a schermo intero")
+    act_fs.setCheckable(True)
+    act_fs.setChecked(bool(cfg.get("hide_fullscreen", True)))
+    act_fs.toggled.connect(lambda v: (cfg.__setitem__("hide_fullscreen", bool(v)),
+                                      config.save_config(cfg)))
+
+    def set_auto_hide(value: bool) -> None:
+        cfg["auto_hide_ms"] = 45000 if value else 0
+        config.save_config(cfg)
+        if not value:
+            island.reveal()
+
+    act_auto = menu.addAction("Nascondi automaticamente")
+    act_auto.setCheckable(True)
+    act_auto.setChecked(int(cfg.get("auto_hide_ms", 45000)) > 0)
+    act_auto.toggled.connect(set_auto_hide)
+
+    act_move = menu.addAction("Sposta sul monitor attivo")
+    act_move.triggered.connect(lambda: island.move_to(QGuiApplication.screenAt(QCursor.pos())))
+
+    act_add = menu.addAction("Aggiungi file\u2026")
+    act_add.triggered.connect(island.add_files_dialog)
+
+    act_clear = menu.addAction("Svuota file")
+    act_clear.triggered.connect(lambda: hub.shelf.clear())
+
+    act_test = menu.addAction("Prova notifica")
+    act_test.triggered.connect(lambda: island.show_notification({
+        "kind": "complete",
+        "title": "Download completato",
+        "subtitle": "blender-4.5.1-windows-x64.msi",
+        "accent": theme.GREEN,
+    }))
+
+    menu.addSeparator()
+    act_quit = menu.addAction("Esci")
+    act_quit.triggered.connect(app.quit)
+
+    tray.setContextMenu(menu)
+    tray.activated.connect(lambda reason: toggle_island()
+                           if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+    tray.show()
+
+    def watch_fullscreen() -> None:
+        if not cfg.get("hide_fullscreen", True):
+            if state["fs_hidden"]:
+                state["fs_hidden"] = False
+                if state["intent"]:
+                    island.reveal()
+            return
+        fs = _fullscreen_state() in (QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE)
+        if fs and island.isVisible() and not state["fs_hidden"]:
+            state["fs_hidden"] = True
+            island.hide()
+        elif not fs and state["fs_hidden"]:
+            state["fs_hidden"] = False
+            if state["intent"]:
+                island.reveal()
+
+    fs_timer = QTimer(app)
+    fs_timer.setInterval(2500)
+    fs_timer.timeout.connect(watch_fullscreen)
+    fs_timer.start()
+
+    def shutdown() -> None:
+        try:
+            hub.stop()
+        except Exception:
+            pass
+        try:
+            server.close()
+            QLocalServer.removeServer(SERVER_NAME)
+        except Exception:
+            pass
+        try:
+            lock.unlock()
+        except Exception:
+            pass
+
+    app.aboutToQuit.connect(shutdown)
+    app.exec()
+
+
+if __name__ == "__main__":
+    main()
+
+

@@ -1,0 +1,1456 @@
+﻿from __future__ import annotations
+
+import ctypes
+import logging
+import math
+import os
+import subprocess
+import time
+from ctypes import wintypes
+
+from PySide6.QtCore import (QEasingCurve, QMimeData, QPoint, QPointF, QPropertyAnimation,
+                            QRectF, Qt, QTimer, QUrl)
+from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
+                           QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QPixmap)
+from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+
+from .. import config, icons, theme
+from ..spring import Ease, Spring
+from .art import ArtCache
+
+WINDOW_W = 480
+WINDOW_H = 600
+TOP = 10
+GAP = 8
+MAX_W = 424
+MAX_CARD_H = WINDOW_H - TOP - 24
+
+WM_NCHITTEST = 0x0084
+HTTRANSPARENT = -1
+
+_LOG = logging.getLogger("island")
+
+
+class Island(QWidget):
+    def __init__(self, hub, cfg: dict, demo: bool = False):
+        super().__init__(None)
+        self.hub = hub
+        self.cfg = cfg
+        self.demo = demo
+
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setMouseTracking(True)
+        self.setWindowTitle(config.APP_NAME)
+        self.setFixedSize(WINDOW_W, WINDOW_H)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setAcceptDrops(True)
+        self.setWindowOpacity(1.0)
+
+        self._art = ArtCache()
+        self._fonts: dict[tuple, QFont] = {}
+        self._metrics: dict[tuple, QFontMetrics] = {}
+
+        self._pill_rect = QRectF()
+        self._circle_rect = QRectF()
+        self._buttons: list[tuple[QRectF, str]] = []
+        self._row_hits: list[tuple[QRectF, str]] = []
+        self._mouse = QPointF(-1000, -1000)
+
+        self.sw = Spring(120.0, 240.0, 26.0)
+        self.sh = Spring(36.0, 240.0, 25.0)
+        self.sr = Spring(18.0, 240.0, 26.0)
+        self.sc = Spring(0.0, 240.0, 26.0)
+        self.expand = Ease(0.0, 15.0)
+        self.fade = Ease(1.0, 18.0)
+
+        self._mode = "idle"
+        self._prev_mode: str | None = None
+        self._expanded = False
+        self._pinned = False
+        self._hover = False
+        self._dropping = False
+        self._file_drag: dict | None = None
+        self._drag_out = False
+        self._notification: dict | None = None
+        self._notif_start = 0.0
+        self._notif_dur = 3.0
+
+        self._last_touch = time.monotonic()
+        self._hidden_auto = False
+        self._user_hidden = False
+        self._auto_hiding = False
+        self._peek_until = 0.0
+
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(180)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.finished.connect(self._on_fade_finished)
+        self._fade_target = ""
+
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.timeout.connect(self._expand_from_hover)
+
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.timeout.connect(self._collapse_from_leave)
+
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setInterval(200)
+        self._cursor_timer.timeout.connect(self._watch_cursor)
+        self._cursor_timer.start()
+
+        self._last_tick = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+        self.hub.changed.connect(self._sync)
+        self.hub.notify.connect(self.show_notification)
+        self._sync()
+        self._snap_geometry()
+
+    # ------------------------------------------------------------------ setup
+    def move_to(self, screen=None) -> None:
+        scr = screen or QGuiApplication.primaryScreen()
+        if scr is None:
+            return
+        geo = scr.availableGeometry()
+        self.move(geo.center().x() - self.width() // 2, geo.top())
+
+    def _snap_geometry(self) -> None:
+        w, h, r, c = self._target()
+        self.sw.snap(w)
+        self.sh.snap(h)
+        self.sr.snap(r)
+        self.sc.snap(c)
+
+    def _sync(self) -> None:
+        mode = self._derive_mode()
+        if mode != self._mode:
+            self._prev_mode = self._mode
+            self._mode = mode
+            self.fade.snap(0.0)
+        self.update()
+
+    def _derive_mode(self) -> str:
+        if self.hub.media:
+            split = self._split()
+            if split is not None:
+                return split[0]
+            return "music"
+        if self.hub.downloads:
+            return "download"
+        if self.hub.agents:
+            return "agent"
+        if self.hub.files:
+            return "file"
+        return "idle"
+
+    def _split(self):
+        if self.hub.media:
+            if self.hub.downloads:
+                return ("music", None, "download")
+            if self.hub.agents:
+                return ("music", None, "agent")
+            return None
+        if self.hub.downloads and self.hub.agents:
+            return ("download", self.hub.downloads[0], "agent")
+        return None
+
+    def _circle_kind(self) -> str:
+        split = self._split()
+        return split[2] if split else "music"
+
+    def _hidden_count(self) -> int:
+        total = (1 if self.hub.media else 0) + len(self.hub.downloads) + len(self.hub.agents)
+        visible = 1 + (1 if self._split() is not None else 0)
+        return max(0, total - visible)
+
+    # ------------------------------------------------------------------ timer
+    def _tick(self) -> None:
+        now = time.monotonic()
+        dt = min(0.05, max(0.001, now - self._last_tick))
+        self._last_tick = now
+        if self.hub.demo:
+            self.hub.demo_tick(dt)
+
+        tw, th, tr, tc = self._target()
+        moving = False
+        moving |= self.sw.step(tw, dt)
+        moving |= self.sh.step(th, dt)
+        moving |= self.sr.step(tr, dt)
+        moving |= self.sc.step(tc, dt)
+        moving |= self.expand.step(1.0 if self._expanded else 0.0, dt)
+
+        if self._prev_mode is not None:
+            moving |= self.fade.step(1.0, dt)
+            if self.fade.value > 0.995:
+                self._prev_mode = None
+                self.fade.snap(1.0)
+
+        if self._notification is not None and now - self._notif_start > self._notif_dur:
+            self._notification = None
+            self._notif_start = 0.0
+            moving = True
+
+        auto_ms = int(self.cfg.get("auto_hide_ms", 0) or 0)
+        if (auto_ms > 0 and self.isVisible() and not self._hidden_auto
+                and not self._auto_hiding and self._notification is None
+                and not (self._hover or self._expanded or self._pinned
+                         or self._dropping or self._drag_out)
+                and (now - self._last_touch) * 1000.0 > auto_ms):
+            self._fade_out()
+
+        if not self.isVisible():
+            return
+
+        media_playing = bool(self.hub.media and self.hub.media.get("status") == "Playing")
+        busy = bool(self.hub.agents) or self._notification is not None
+        if moving or media_playing or busy:
+            self.update()
+
+    # -------------------------------------------------------------- geometry
+    def _target(self) -> tuple[float, float, float, float]:
+        if self._dropping:
+            return (400.0, 128.0, 26.0, 0.0)
+        if self._notification is not None:
+            return (352.0, 60.0, 30.0, 0.0)
+        if self._expanded:
+            return (MAX_W, float(self._expanded_height()), 28.0, 0.0)
+        mode = self._mode
+        if mode == "music":
+            if self._split() is not None:
+                return (304.0, 48.0, 24.0, 46.0)
+            return (328.0, 48.0, 24.0, 0.0)
+        if mode == "download":
+            if self._split() is not None:
+                return (304.0, 48.0, 24.0, 46.0)
+            return (336.0, 48.0, 24.0, 0.0)
+        if mode == "agent":
+            if self._split() is not None:
+                return (312.0, 48.0, 24.0, 46.0)
+            return (344.0, 48.0, 24.0, 0.0)
+        if mode == "file":
+            return (288.0, 48.0, 24.0, 0.0)
+        return (120.0, 36.0, 18.0, 0.0)
+
+    def _radius(self) -> float:
+        return max(2.0, min(self.sr.value, self.sh.value / 2.0, self.sw.value / 2.0))
+
+    def _rects(self) -> tuple[QRectF, QRectF]:
+        w = max(60.0, self.sw.value)
+        h = max(24.0, self.sh.value)
+        c = max(0.0, self.sc.value)
+        has_circle = c > 0.5
+        total = w + (GAP + c if has_circle else 0.0)
+        left = (self.width() - total) / 2.0
+        pill = QRectF(left, TOP, w, h)
+        if has_circle:
+            circle = QRectF(left + w + GAP, TOP + (h - c) / 2.0, c, c)
+        else:
+            circle = QRectF()
+        return pill, circle
+
+    # -------------------------------------------------------------- expanded
+    def _expanded_height(self) -> float:
+        return self._layout()[1]
+
+    def _layout(self):
+        pad = 20.0
+        y = 16.0
+        blocks: list[tuple] = []
+        media = self.hub.media
+        downloads = self.hub.downloads
+        agents = self.hub.agents
+        max_dl = int(self.cfg.get("max_download_rows", 2))
+        max_ag = int(self.cfg.get("max_agent_rows", 2))
+
+        if media:
+            blocks.append(("media", QRectF(0, y, MAX_W, 128)))
+            y += 128
+        if downloads:
+            if blocks:
+                y += 12
+            blocks.append(("dl_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(downloads)))
+            y += 24
+            shown = downloads[:max_dl]
+            blocks.append(("dl_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
+            y += len(shown) * 40
+            if len(downloads) > len(shown):
+                y += 8
+        if agents:
+            if blocks:
+                y += 12
+            blocks.append(("ag_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(agents)))
+            y += 24
+            shown = agents[:max_ag]
+            blocks.append(("ag_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
+            y += len(shown) * 40
+            if len(agents) > len(shown):
+                y += 8
+        files = self.hub.files
+        if files:
+            gap = 12 if blocks else 0
+            available = MAX_CARD_H - (y + gap + 24 + 16)
+            n = min(len(files), int(self.cfg.get("max_file_rows", 4)))
+            while n > 0 and (n * 40 + (8 if len(files) > n else 0)) > available:
+                n -= 1
+            if n > 0:
+                y += gap
+                blocks.append(("file_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(files)))
+                y += 24
+                shown = files[:n]
+                blocks.append(("file_rows", QRectF(pad, y, MAX_W - 2 * pad, n * 40), shown))
+                y += n * 40
+                if len(files) > n:
+                    y += 8
+        if not blocks:
+            blocks.append(("empty", QRectF(pad, y, MAX_W - 2 * pad, 72)))
+            y += 72
+        return blocks, y + 16
+
+    # ---------------------------------------------------------------- paint
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+
+        pill, circle = self._rects()
+        self._pill_rect = pill
+        self._circle_rect = circle
+        self._buttons = []
+        self._row_hits = []
+
+        if circle.width() > 1.0:
+            self._draw_surface(p, circle, circle.width() / 2.0)
+        self._draw_surface(p, pill, self._radius())
+
+        clip = QPainterPath()
+        clip.addRoundedRect(pill, self._radius(), self._radius())
+        if circle.width() > 1.0:
+            cpath = QPainterPath()
+            cpath.addEllipse(circle)
+            clip = clip.united(cpath)
+        p.save()
+        p.setClipPath(clip)
+
+        if self._dropping:
+            self._paint_drop(p, pill)
+        elif self._notification is not None:
+            self._paint_notification(p, pill)
+        else:
+            compact_alpha = max(0.0, 1.0 - self.expand.value * 2.2)
+            if compact_alpha > 0.01:
+                self._paint_compact(p, pill, self._mode, compact_alpha * self.fade.value)
+                if self._prev_mode is not None and self.fade.value < 0.999:
+                    self._paint_compact(p, pill, self._prev_mode,
+                                         compact_alpha * (1.0 - self.fade.value))
+            if self._expanded or self.expand.value > 0.01:
+                a = max(0.0, min(1.0, (self.expand.value - 0.10) / 0.90))
+                if a > 0.01:
+                    p.save()
+                    p.setOpacity(a)
+                    self._paint_expanded(p, pill)
+                    p.restore()
+
+        if circle.width() > 1.0:
+            self._paint_circle(p, circle)
+
+        p.restore()
+
+        if circle.width() > 1.0:
+            hidden = self._hidden_count()
+            if hidden > 0:
+                self._paint_badge(p, circle, hidden)
+
+        p.end()
+
+    def _draw_surface(self, p: QPainter, rect: QRectF, radius: float) -> None:
+        radius = max(2.0, min(radius, rect.height() / 2.0, rect.width() / 2.0))
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(10, 0, -1):
+            grow = i * 1.4
+            a = int(16.0 * (1.0 - i / 10.0) ** 2.2)
+            if a <= 0:
+                continue
+            p.setBrush(QColor(0, 0, 0, a))
+            p.drawRoundedRect(rect.adjusted(-grow, -grow, grow, grow),
+                              radius + grow, radius + grow)
+
+        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        grad.setColorAt(0.0, theme.BG_TOP)
+        grad.setColorAt(0.5, theme.BG_MID)
+        grad.setColorAt(1.0, theme.BG_BOTTOM)
+        p.setBrush(QBrush(grad))
+        p.drawRoundedRect(rect, radius, radius)
+
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5)
+
+        top = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + 12))
+        top.setColorAt(0.0, theme.HIGHLIGHT)
+        top.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setPen(QPen(QBrush(top), 1.0))
+        p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5),
+                          max(2.0, radius - 1.5), max(2.0, radius - 1.5))
+
+    # ------------------------------------------------------------ compact
+    def _paint_compact(self, p: QPainter, rect: QRectF, mode: str, alpha: float) -> None:
+        if alpha <= 0.01:
+            return
+        p.save()
+        p.setOpacity(max(0.0, min(1.0, alpha)))
+        if mode == "music":
+            self._paint_music_compact(p, rect)
+        elif mode == "download":
+            self._paint_download_compact(p, rect)
+        elif mode == "agent":
+            self._paint_agent_compact(p, rect)
+        elif mode == "file":
+            self._paint_file_compact(p, rect)
+        else:
+            self._paint_idle(p, rect)
+        p.restore()
+
+    def _paint_music_compact(self, p: QPainter, rect: QRectF) -> None:
+        media = self.hub.media
+        if not media:
+            return
+        pad = 8.0
+        art = QRectF(rect.left() + pad, rect.top() + pad, 32, 32)
+        self._draw_art(p, art, media, 8.0)
+
+        wave_w = 32.0
+        text_x = art.right() + 10.0
+        text_w = max(10.0, rect.right() - pad - wave_w - 10.0 - text_x)
+        self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
+                   media.get("title") or "Sconosciuto", self._f(12, 600), theme.TEXT,
+                   elide=True)
+        self._text(p, QRectF(text_x, rect.top() + 26, text_w, 14),
+                   media.get("artist") or media.get("app") or "", self._f(11),
+                   theme.TEXT2, elide=True)
+
+        playing = media.get("status") == "Playing"
+        accent = self._art_accent(media)
+        wave = QRectF(rect.right() - pad - wave_w, rect.center().y() - 8.0, wave_w, 16.0)
+        icons.triangle_wave(p, wave, accent, time.monotonic() if playing else 0.0, 5, playing)
+        self._draw_progress_line(p, rect, self._media_progress(), accent)
+
+    def _paint_download_compact(self, p: QPainter, rect: QRectF) -> None:
+        if not self.hub.downloads:
+            return
+        item = self.hub.downloads[0]
+        accent = item.get("accent") or theme.ACCENT
+        pad = 8.0
+        ring = QRectF(rect.left() + pad, rect.center().y() - 14.0, 28, 28)
+        self._draw_ring(p, ring, item.get("progress"), accent, 2.4)
+        icons.download(p, ring.adjusted(8.5, 8.5, -8.5, -8.5), accent, 1.4)
+
+        percent = ""
+        if item.get("progress") is not None:
+            percent = f"{float(item['progress']) * 100:.0f}%"
+        right_w = 52.0 if percent else 8.0
+        text_x = ring.right() + 10.0
+        text_w = max(10.0, rect.right() - pad - right_w - text_x)
+        self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
+                   item.get("name") or "Download", self._f(12, 600), theme.TEXT, elide=True)
+        subtitle = item.get("subtitle") or ""
+        if len(self.hub.downloads) > 1:
+            subtitle += f"  +{len(self.hub.downloads) - 1}"
+        self._text(p, QRectF(text_x, rect.top() + 26, text_w, 14), subtitle,
+                   self._f(11), theme.TEXT2, elide=True)
+        if percent:
+            self._text(p, QRectF(rect.right() - pad - 48, rect.top() + 9, 48, 16),
+                       percent, self._f(12, 500), theme.TEXT,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._draw_progress_line(p, rect, item.get("progress"), accent)
+
+    def _paint_agent_compact(self, p: QPainter, rect: QRectF) -> None:
+        if not self.hub.agents:
+            return
+        item = self.hub.agents[0]
+        pad = 8.0
+        icon_rect = QRectF(rect.left() + pad, rect.center().y() - 14.0, 28, 28)
+        self._draw_agent_icon(p, icon_rect)
+
+        elapsed = theme.format_elapsed(item.get("elapsed"))
+        right_w = 42.0 if elapsed else 8.0
+        text_x = icon_rect.right() + 10.0
+        text_w = max(10.0, rect.right() - pad - right_w - text_x)
+        self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
+                   item.get("activity") or "working", self._f(12, 600), theme.TEXT,
+                   elide=True)
+        line2 = f"{item.get('agent')} \u00b7 {item.get('title')}"
+        self._text(p, QRectF(text_x, rect.top() + 26, text_w, 14), line2,
+                   self._f(11), theme.TEXT2, elide=True)
+        if elapsed:
+            self._text(p, QRectF(rect.right() - pad - 40, rect.top() + 9, 40, 16),
+                       elapsed, self._f(10), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_file_compact(self, p: QPainter, rect: QRectF) -> None:
+        files = self.hub.files
+        if not files:
+            return
+        pad = 8.0
+        icon = QRectF(rect.left() + pad, rect.center().y() - 14.0, 28, 28)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 12))
+        p.drawRoundedRect(icon, 8.0, 8.0)
+        first = files[0]
+        if first.get("is_dir"):
+            icons.folder_icon(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.4)
+        else:
+            icons.file_icon(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.4)
+
+        tx = icon.right() + 10.0
+        tw = rect.right() - pad - tx
+        self._text(p, QRectF(tx, rect.top() + 8, tw, 16),
+                   first.get("name") or "File", self._f(12, 600), theme.TEXT, elide=True)
+        count = len(files)
+        sub = "1 file" if count == 1 else f"{count} file"
+        if not first.get("exists"):
+            sub = "Non trovato"
+        self._text(p, QRectF(tx, rect.top() + 26, tw, 14), sub,
+                   self._f(11), theme.TEXT2, elide=True)
+
+    def _paint_idle(self, p: QPainter, rect: QRectF) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.alpha(theme.TEXT3, 190))
+        p.drawEllipse(rect.center(), 3.0, 3.0)
+
+    def _paint_circle(self, p: QPainter, rect: QRectF) -> None:
+        kind = self._circle_kind()
+        if kind == "music" and self.hub.media:
+            media = self.hub.media
+            inset = 3.0
+            art = rect.adjusted(inset, inset, -inset, -inset)
+            playing = media.get("status") == "Playing"
+            p.save()
+            if not playing:
+                p.setOpacity(0.55)
+            path = QPainterPath()
+            path.addEllipse(art)
+            p.setClipPath(path)
+            pm, _accent = self._art_for(media)
+            p.drawPixmap(art, pm, QRectF(pm.rect()))
+            p.restore()
+
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(theme.BORDER, 1.0))
+            p.drawEllipse(art.adjusted(0.5, 0.5, -0.5, -0.5))
+            if not playing:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(0, 0, 0, 100))
+                p.drawEllipse(art)
+                icons.play(p, QRectF(rect.center().x() - 7, rect.center().y() - 7, 14, 14),
+                           QColor(255, 255, 255, 235))
+        elif kind == "download" and self.hub.downloads:
+            item = self.hub.downloads[0]
+            accent = item.get("accent") or theme.ACCENT
+            ring = rect.adjusted(4, 4, -4, -4)
+            self._draw_ring(p, ring, item.get("progress"), accent, 2.6)
+            icons.download(p, ring.adjusted(9, 9, -9, -9), accent, 1.5)
+        else:
+            size = rect.width() * 0.42
+            icons.prompt(p, QRectF(rect.center().x() - size / 2,
+                                   rect.center().y() - size / 2, size, size),
+                         theme.TEXT2, 1.5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.ACCENT)
+            p.drawEllipse(QPointF(rect.right() - 10.0, rect.top() + 10.0), 3.0, 3.0)
+
+    def _paint_badge(self, p: QPainter, circle: QRectF, count: int) -> None:
+        label = str(count) if count < 10 else "9+"
+        badge = QRectF(circle.right() - 28.0, circle.bottom() - 21.0, 26.0, 17.0)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(QColor(8, 8, 10, 236))
+        p.drawRoundedRect(badge, 4.0, 4.0)
+        self._text(p, badge, label, self._f(10, 500), theme.TEXT,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    # ---------------------------------------------------------- notification
+    def show_notification(self, payload: dict) -> None:
+        if self._user_hidden:
+            return
+        self._notification = dict(payload)
+        self._notif_start = time.monotonic()
+        self._notif_dur = max(1.6, float(self.cfg.get("notification_ms", 3000)) / 1000.0)
+        self._expanded = False
+        self._pinned = False
+        self._hover_timer.stop()
+        self._leave_timer.stop()
+        self._hidden_auto = False
+        self._auto_hiding = False
+        self._peek_until = 0.0
+        self._last_touch = time.monotonic()
+        if not self.isVisible():
+            self._fade.stop()
+            self.show()
+            self.raise_()
+            self.setWindowOpacity(1.0)
+        self.update()
+
+    def _paint_notification(self, p: QPainter, rect: QRectF) -> None:
+        n = self._notification
+        if not n:
+            return
+        elapsed = time.monotonic() - self._notif_start
+        fade_in = min(1.0, elapsed / 0.16) if elapsed >= 0 else 0.0
+        fade_out = max(0.0, min(1.0, (self._notif_dur - elapsed) / 0.25))
+        p.save()
+        p.setOpacity(max(0.0, min(fade_in, fade_out)))
+        accent = n.get("accent") or theme.ACCENT
+
+        d = 36.0
+        icon_rect = QRectF(rect.left() + 16.0, rect.center().y() - d / 2.0, d, d)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 10))
+        p.drawEllipse(icon_rect)
+        kind = n.get("kind")
+        if kind == "complete":
+            icons.check(p, icon_rect.adjusted(10, 10, -10, -10), accent, 1.8)
+        elif kind == "download":
+            icons.download(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
+        else:
+            icons.prompt(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
+
+        text_x = icon_rect.right() + 12.0
+        text_w = rect.right() - text_x - 16.0
+        self._text(p, QRectF(text_x, rect.top() + 10, text_w, 18),
+                   n.get("title") or "", self._f(13, 600), theme.TEXT, elide=True)
+        self._text(p, QRectF(text_x, rect.top() + 29, text_w, 15),
+                   n.get("subtitle") or "", self._f(11), theme.TEXT2, elide=True)
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.TRACK)
+        bar = QRectF(rect.left() + 16.0, rect.bottom() - 5.0, rect.width() - 32.0, 2.0)
+        p.drawRoundedRect(bar, 1.0, 1.0)
+        left = max(0.0, 1.0 - elapsed / max(0.001, self._notif_dur))
+        p.setBrush(accent)
+        p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * left, 2.0), 1.0, 1.0)
+        p.restore()
+
+    # ------------------------------------------------------------- expanded
+    def _paint_expanded(self, p: QPainter, pill: QRectF) -> None:
+        blocks, _total = self._layout()
+        origin = QPointF(pill.left(), pill.top())
+        mouse = self._mouse - origin
+        p.save()
+        p.translate(origin)
+        for block in blocks:
+            kind = block[0]
+            if kind == "media":
+                self._paint_media_expanded(p, block[1], origin)
+            elif kind == "dl_header":
+                self._paint_header(p, block[1], "Download", block[2])
+            elif kind == "dl_rows":
+                self._paint_download_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "ag_header":
+                self._paint_header(p, block[1], "Agenti", block[2])
+            elif kind == "ag_rows":
+                self._paint_agent_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "file_header":
+                self._paint_file_header(p, block[1], block[2], origin, mouse)
+            elif kind == "file_rows":
+                self._paint_file_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "empty":
+                self._paint_empty(p, block[1])
+        p.restore()
+
+    def _paint_media_expanded(self, p: QPainter, rect: QRectF, origin: QPointF) -> None:
+        media = self.hub.media
+        if not media:
+            return
+        pad = 20.0
+        art = QRectF(pad, rect.top(), 64.0, 64.0)
+        self._draw_art(p, art, media, 10.0)
+
+        tx = art.right() + 16.0
+        tw = MAX_W - tx - pad
+        self._text(p, QRectF(tx, rect.top() + 2, tw, 20),
+                   media.get("title") or "", self._f(15, 600), theme.TEXT, elide=True)
+        self._text(p, QRectF(tx, rect.top() + 24, tw, 16),
+                   media.get("artist") or "", self._f(12), theme.TEXT2, elide=True)
+        album = (media.get("album") or "").strip()
+        artist = (media.get("artist") or "").strip()
+        if not album or album.lower() == artist.lower():
+            album = self._source_label(media)
+        self._text(p, QRectF(tx, rect.top() + 42, tw, 14), album, self._f(11),
+                   theme.TEXT3, elide=True)
+
+        accent = self._art_accent(media)
+        progress = self._media_progress()
+        bar = QRectF(pad, rect.top() + 76.0, MAX_W - pad * 2.0, 4.0)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.TRACK)
+        p.drawRoundedRect(bar, 2.0, 2.0)
+        if progress > 0:
+            p.setBrush(accent)
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(), max(3.0, bar.width() * progress), 4.0),
+                              2.0, 2.0)
+            p.setBrush(QColor(237, 237, 237, 230))
+            p.drawEllipse(QPointF(bar.left() + bar.width() * progress, bar.center().y()),
+                          2.5, 2.5)
+
+        dur = float(media.get("durationSec") or 0.0)
+        pos = self.hub.position_now()
+        self._text(p, QRectF(pad, rect.top() + 84.0, 80, 14), theme.format_clock(pos),
+                   self._f(10), theme.TEXT3)
+        if dur > 0:
+            self._text(p, QRectF(MAX_W - pad - 80, rect.top() + 84.0, 80, 14),
+                       theme.format_clock(dur), self._f(10), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        cx = MAX_W / 2.0
+        cy = rect.top() + 108.0
+        prev_r = QRectF(cx - 56.0, cy - 16.0, 32.0, 32.0)
+        play_r = QRectF(cx - 18.0, cy - 18.0, 36.0, 36.0)
+        next_r = QRectF(cx + 24.0, cy - 16.0, 32.0, 32.0)
+        mouse = self._mouse - origin
+
+        for r, name in ((prev_r, "prev"), (play_r, "playpause"), (next_r, "next")):
+            self._buttons.append((r.translated(origin), name))
+
+        icons.prev_track(p, prev_r.adjusted(4, 4, -4, -4),
+                         theme.TEXT if prev_r.contains(mouse) else theme.TEXT2)
+        icons.next_track(p, next_r.adjusted(4, 4, -4, -4),
+                         theme.TEXT if next_r.contains(mouse) else theme.TEXT2)
+
+        playing = media.get("status") == "Playing"
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(237, 237, 237, 255 if play_r.contains(mouse) else 242))
+        p.drawEllipse(play_r)
+        if playing:
+            icons.pause(p, play_r.adjusted(9, 9, -9, -9), QColor(8, 8, 10))
+        else:
+            icons.play(p, play_r.adjusted(8, 8, -8, -8), QColor(8, 8, 10))
+
+    def _paint_header(self, p: QPainter, rect: QRectF, label: str, count: int) -> None:
+        self._text(p, rect, label, self._f(11, 500), theme.TEXT3)
+        self._text(p, rect, str(count), self._f(11, 500), theme.TEXT3,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_download_rows(self, p: QPainter, rect: QRectF, items: list[dict],
+                             origin: QPointF, mouse: QPointF) -> None:
+        for i, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + i * 40.0, rect.width(), 40.0)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 8.0, 8.0)
+            accent = item.get("accent") or theme.ACCENT
+            ring = QRectF(row.left(), row.top() + 8.0, 24.0, 24.0)
+            self._draw_ring(p, ring, item.get("progress"), accent, 2.2)
+            icons.download(p, ring.adjusted(7.0, 7.0, -7.0, -7.0), accent, 1.4)
+
+            percent = ""
+            if item.get("progress") is not None:
+                percent = f"{float(item['progress']) * 100:.0f}%"
+            elif item.get("speed"):
+                percent = theme.format_speed(item["speed"])
+            tw = row.width() - 32.0 - (62.0 if percent else 0.0)
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
+                       item.get("name") or "", self._f(12, 600), theme.TEXT, elide=True)
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
+                       item.get("subtitle") or "", self._f(11), theme.TEXT2, elide=True)
+            if percent:
+                self._text(p, QRectF(row.right() - 64.0, row.top() + 1.0, 64.0, 16),
+                           percent, self._f(11, 500), theme.TEXT2,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+            bar = QRectF(row.left() + 32.0, row.top() + 34.0, row.width() - 32.0, 2.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.TRACK)
+            p.drawRoundedRect(bar, 1.0, 1.0)
+            progress = item.get("progress")
+            if progress is not None:
+                p.setBrush(accent)
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                         max(2.0, bar.width() * float(progress)), 2.0), 1.0, 1.0)
+            else:
+                p.save()
+                p.setClipRect(bar.adjusted(-1, -1, 1, 1))
+                seg = bar.width() * 0.30
+                t = (time.monotonic() * 0.5) % 1.0
+                x = bar.left() + (bar.width() + seg) * t - seg
+                p.setBrush(theme.alpha(accent, 190))
+                p.drawRoundedRect(QRectF(x, bar.top(), seg, 2.0), 1.0, 1.0)
+                p.restore()
+
+            path = item.get("path") or ""
+            if path:
+                self._row_hits.append((row.translated(origin), f"open:{path}"))
+
+    def _paint_agent_rows(self, p: QPainter, rect: QRectF, items: list[dict],
+                          origin: QPointF, mouse: QPointF) -> None:
+        for i, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + i * 40.0, rect.width(), 40.0)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 8.0, 8.0)
+            icon_rect = QRectF(row.left(), row.top() + 8.0, 24.0, 24.0)
+            self._draw_agent_icon(p, icon_rect)
+
+            right_w = 64.0
+            tw = row.width() - 32.0 - right_w
+            agent_font = self._f(12, 500)
+            activity_font = self._f(12, 500)
+            fm = self._metrics_for(agent_font)
+            agent_text = item.get("agent") or "agent"
+            agent_w = fm.horizontalAdvance(agent_text)
+            p.setFont(agent_font)
+            p.setPen(theme.TEXT2)
+            p.drawText(QRectF(row.left() + 32.0, row.top() + 1.0, agent_w + 2, 16),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       agent_text)
+            sep = "  \u00b7  "
+            sep_w = fm.horizontalAdvance(sep)
+            remaining = max(10.0, tw - agent_w - sep_w)
+            p.setPen(theme.TEXT3)
+            p.drawText(QRectF(row.left() + 32.0 + agent_w, row.top() + 1.0, sep_w + 2, 16),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), sep)
+            self._text(p, QRectF(row.left() + 32.0 + agent_w + sep_w, row.top() + 1.0,
+                                 remaining, 16),
+                       item.get("activity") or "working", activity_font, theme.TEXT, elide=True)
+
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
+                       item.get("title") or "", self._f(11), theme.TEXT3, elide=True)
+
+            elapsed = theme.format_elapsed(item.get("elapsed"))
+            if elapsed:
+                self._text(p, QRectF(row.right() - 64.0, row.top() + 1.0, 64.0, 16),
+                           elapsed, self._f(10), theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            total = int(item.get("todos_total") or 0)
+            if total:
+                todo = f"{int(item.get('todos_done') or 0)}/{total}"
+                self._text(p, QRectF(row.right() - 64.0, row.top() + 17.0, 64.0, 14),
+                           todo, self._f(10), theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+            path = item.get("directory") or ""
+            if path:
+                self._row_hits.append((row.translated(origin), f"dir:{path}"))
+
+    def _paint_file_header(self, p: QPainter, rect: QRectF, count: int,
+                           origin: QPointF, mouse: QPointF) -> None:
+        self._text(p, rect, "File", self._f(11, 500), theme.TEXT3)
+        plus_r = QRectF(rect.right() - 24.0, rect.top(), 24.0, 24.0)
+        hover = plus_r.contains(mouse)
+        icons.plus(p, plus_r.adjusted(5, 5, -5, -5),
+                   theme.TEXT if hover else theme.TEXT3, 1.4)
+        self._buttons.append((plus_r.translated(origin), "add_files"))
+        self._text(p, QRectF(rect.right() - 64.0, rect.top(), 36.0, 24.0), str(count),
+                   self._f(11, 500), theme.TEXT3,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_file_rows(self, p: QPainter, rect: QRectF, items: list[dict],
+                         origin: QPointF, mouse: QPointF) -> None:
+        for i, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + i * 40.0, rect.width(), 40.0)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 8.0, 8.0)
+            icon = QRectF(row.left(), row.top() + 8.0, 24.0, 24.0)
+            p.setPen(QPen(theme.BORDER, 1.0))
+            p.setBrush(theme.alpha(theme.TEXT, 10))
+            p.drawRoundedRect(icon, 6.0, 6.0)
+            exists = bool(item.get("exists"))
+            color = theme.TEXT2 if exists else theme.TEXT3
+            if item.get("is_dir"):
+                icons.folder_icon(p, icon.adjusted(6, 6, -6, -6), color, 1.3)
+            else:
+                icons.file_icon(p, icon.adjusted(6, 6, -6, -6), color, 1.3)
+
+            tw = row.width() - 32.0 - 32.0
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
+                       item.get("name") or "File", self._f(12, 500),
+                       theme.TEXT if exists else theme.TEXT3, elide=True)
+            if not exists:
+                meta = "Non trovato"
+            elif item.get("is_dir"):
+                meta = "Cartella"
+            else:
+                meta = f"{item.get('ext') or 'File'} \u00b7 {theme.format_bytes(item.get('size'))}"
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
+                       meta, self._f(11), theme.TEXT3, elide=True)
+
+            rm = QRectF(row.right() - 24.0, row.top() + 8.0, 24.0, 24.0)
+            icons.close(p, rm.adjusted(5, 5, -5, -5),
+                        theme.TEXT if rm.contains(mouse) else theme.TEXT3, 1.3)
+            self._buttons.append((rm.translated(origin), f"remove_file:{item['path']}"))
+            if exists:
+                self._row_hits.append((row.translated(origin), f"open_file:{item['path']}"))
+
+    def _paint_drop(self, p: QPainter, rect: QRectF) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 70))
+        r = max(2.0, self._radius() - 4.0)
+        p.drawRoundedRect(rect.adjusted(4, 4, -4, -4), r, r)
+
+        pen = QPen(theme.alpha(theme.ACCENT, 150), 1.5)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        pen.setDashPattern([4.0, 4.0])
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        r = max(2.0, self._radius() - 7.0)
+        p.drawRoundedRect(rect.adjusted(7, 7, -7, -7), r, r)
+
+        cx = rect.center().x()
+        icons.file_icon(p, QRectF(cx - 15.0, rect.top() + 24.0, 30.0, 30.0),
+                        theme.ACCENT, 1.6)
+        icons.plus(p, QRectF(cx + 7.0, rect.top() + 43.0, 12.0, 12.0),
+                   theme.ACCENT, 1.5)
+        self._text(p, QRectF(rect.left(), rect.top() + 60.0, rect.width(), 20.0),
+                   "Rilascia per aggiungere", self._f(13, 500), theme.TEXT,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+        self._text(p, QRectF(rect.left(), rect.top() + 82.0, rect.width(), 16.0),
+                   "File e cartelle", self._f(11), theme.TEXT2,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_empty(self, p: QPainter, rect: QRectF) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.alpha(theme.TEXT3, 170))
+        p.drawEllipse(QPointF(rect.center().x(), rect.top() + 14.0), 3.0, 3.0)
+        self._text(p, QRectF(rect.left(), rect.top() + 28.0, rect.width(), 18),
+                   "Nessuna attivit\u00e0 in corso", self._f(12), theme.TEXT2,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+        self._text(p, QRectF(rect.left(), rect.top() + 48.0, rect.width(), 16),
+                   "Trascina qui i file", self._f(11), theme.TEXT3,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    # ------------------------------------------------------------- helpers
+    def _f(self, px: float, weight: int = 400, spacing: float = 0.0) -> QFont:
+        key = (round(px, 1), int(weight), round(spacing, 1))
+        f = self._fonts.get(key)
+        if f is None:
+            f = theme.font(px, weight, spacing)
+            self._fonts[key] = f
+        return f
+
+    def _metrics_for(self, font: QFont) -> QFontMetrics:
+        key = (font.pixelSize(), int(font.weight()), font.letterSpacing())
+        fm = self._metrics.get(key)
+        if fm is None:
+            fm = QFontMetrics(font)
+            self._metrics[key] = fm
+        return fm
+
+    def _text(self, p: QPainter, rect: QRectF, text: str, font: QFont, color: QColor,
+              align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+              elide: bool = False) -> None:
+        if not text:
+            return
+        p.setFont(font)
+        p.setPen(color)
+        if elide:
+            fm = self._metrics_for(font)
+            text = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(0, int(rect.width())))
+        p.drawText(rect, int(align), text)
+
+    @staticmethod
+    def _source_label(media: dict) -> str:
+        app = (media.get("app") or "").lower()
+        if "spotify" in app:
+            return "Spotify"
+        if "msedge" in app or "edge" in app:
+            return "Edge"
+        if "chrome" in app:
+            return "Chrome"
+        if "firefox" in app:
+            return "Firefox"
+        if "vlc" in app:
+            return "VLC"
+        if "zune" in app or "mediaplayer" in app:
+            return "Media Player"
+        name = (media.get("app") or "").split("!")[0]
+        return name.split(".")[0] if name else ""
+
+    def _art_for(self, media: dict):
+        key = f"{media.get('title') or ''}|{media.get('artist') or ''}"
+        return self._art.get(media.get("thumb"), key)
+
+    def _art_accent(self, media: dict) -> QColor:
+        return self._art_for(media)[1]
+
+    def _draw_art(self, p: QPainter, rect: QRectF, media: dict, radius: float) -> None:
+        pm, _accent = self._art_for(media)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        p.save()
+        p.setClipPath(path)
+        p.drawPixmap(rect, pm, QRectF(pm.rect()))
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5),
+                          max(1.0, radius - 0.5), max(1.0, radius - 0.5))
+
+    def _media_progress(self) -> float:
+        media = self.hub.media
+        if not media:
+            return 0.0
+        dur = float(media.get("durationSec") or 0.0)
+        if dur <= 0:
+            return 0.0
+        return max(0.0, min(1.0, self.hub.position_now() / dur))
+
+    def _draw_progress_line(self, p: QPainter, rect: QRectF, progress: float | None,
+                            accent: QColor) -> None:
+        x = rect.left() + 8.0
+        w = max(1.0, rect.width() - 16.0)
+        y = rect.bottom() - 4.0
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.TRACK)
+        p.drawRoundedRect(QRectF(x, y, w, 2.0), 1.0, 1.0)
+        if progress and progress > 0:
+            p.setBrush(accent)
+            p.drawRoundedRect(QRectF(x, y, max(2.0, w * progress), 2.0), 1.0, 1.0)
+
+    def _draw_ring(self, p: QPainter, rect: QRectF, progress: float | None,
+                   accent: QColor, width: float) -> None:
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(theme.TRACK, width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawEllipse(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2))
+        if progress is not None:
+            pen = QPen(accent, width)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            span = max(1.0, min(1.0, float(progress))) * 360.0
+            p.drawArc(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2),
+                      90 * 16, int(-span * 16))
+        else:
+            angle = (time.monotonic() * 220.0) % 360.0
+            pen = QPen(accent, width)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawArc(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2),
+                      int(angle * 16), int(80 * 16))
+        p.restore()
+
+    def _draw_agent_icon(self, p: QPainter, rect: QRectF) -> None:
+        radius = 8.0
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 12))
+        p.drawRoundedRect(rect, radius, radius)
+        icons.prompt(p, rect.adjusted(6, 6, -6, -6), theme.TEXT2, 1.4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.ACCENT)
+        p.drawEllipse(QPointF(rect.right() - 3.5, rect.top() + 3.5), 2.4, 2.4)
+
+    # ------------------------------------------------------------- events
+    def _expand_from_hover(self) -> None:
+        if self._notification is not None or not self._hover or self._expanded:
+            return
+        self._expanded = True
+        self._pinned = False
+        self.update()
+
+    def _collapse_from_leave(self) -> None:
+        if self._pinned or self._hover or self._drag_out:
+            return
+        self._expanded = False
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self._last_touch = time.monotonic()
+        self._peek_until = 0.0
+        self._leave_timer.stop()
+        if not self._expanded and self._notification is None:
+            self._hover_timer.start(int(self.cfg.get("hover_expand_ms", 160)))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self._hover_timer.stop()
+        if self._expanded and not self._pinned:
+            self._leave_timer.start(int(self.cfg.get("hover_collapse_ms", 480)))
+        super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._file_drag is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            delta = event.globalPosition() - self._file_drag["start"]
+            if abs(delta.x()) + abs(delta.y()) >= QApplication.startDragDistance():
+                self._start_file_drag()
+                return
+        self._mouse = event.position()
+        self._last_touch = time.monotonic()
+        cursor = Qt.CursorShape.ArrowCursor
+        if self._expanded:
+            for r, _ in self._buttons:
+                if r.contains(self._mouse):
+                    cursor = Qt.CursorShape.PointingHandCursor
+                    break
+            if cursor == Qt.CursorShape.ArrowCursor:
+                for r, action in self._row_hits:
+                    if r.contains(self._mouse):
+                        cursor = (Qt.CursorShape.OpenHandCursor
+                                  if action.startswith("open_file:")
+                                  else Qt.CursorShape.PointingHandCursor)
+                        break
+        elif self._pill_rect.contains(self._mouse) or self._circle_rect.contains(self._mouse):
+            cursor = Qt.CursorShape.PointingHandCursor
+        self.setCursor(cursor)
+        self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        self._last_touch = time.monotonic()
+        pos = event.position()
+        if self._notification is not None:
+            self._notification = None
+            self.update()
+            return
+        if self._expanded:
+            for r, action in self._buttons:
+                if r.contains(pos):
+                    self._do(action)
+                    return
+            for r, action in self._row_hits:
+                if r.contains(pos):
+                    if action.startswith("open_file:"):
+                        self._file_drag = {
+                            "path": action[10:],
+                            "start": event.globalPosition(),
+                        }
+                        return
+                    self._do(action)
+                    return
+            self._pinned = False
+            self._expanded = False
+            self.update()
+        else:
+            self._pinned = True
+            self._expanded = True
+            self._leave_timer.stop()
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._file_drag is not None:
+            data = self._file_drag
+            self._file_drag = None
+            self._do("open_file:" + data.get("path", ""))
+        super().mouseReleaseEvent(event)
+
+    def _start_file_drag(self) -> None:
+        data = self._file_drag
+        self._file_drag = None
+        if not data:
+            return
+        path = data.get("path") or ""
+        item = next((f for f in self.hub.files if f.get("path") == path), None)
+        if not item or not item.get("exists"):
+            return
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(path)])
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        pm = self._file_drag_pixmap(item)
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(24, pm.height() // 2))
+        self._drag_out = True
+        try:
+            drag.exec(Qt.DropAction.CopyAction)
+        finally:
+            self._drag_out = False
+            self._last_touch = time.monotonic()
+            if not self._hover and not self._pinned:
+                self._leave_timer.start(int(self.cfg.get("hover_collapse_ms", 480)))
+
+    def _file_drag_pixmap(self, item: dict) -> QPixmap:
+        w, h = 236, 44
+        pm = QPixmap(w, h)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(QColor(10, 10, 12, 242))
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 10.0, 10.0)
+
+        icon = QRectF(10, 10, 24, 24)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 10))
+        p.drawRoundedRect(icon, 6.0, 6.0)
+        if item.get("is_dir"):
+            icons.folder_icon(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.3)
+        else:
+            icons.file_icon(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.3)
+
+        tw = w - 44 - 10
+        self._text(p, QRectF(44, 6, tw, 16), item.get("name") or "File",
+                   self._f(12, 500), theme.TEXT, elide=True)
+        if item.get("is_dir"):
+            meta = "Cartella"
+        else:
+            meta = f"{item.get('ext') or 'File'} \u00b7 {theme.format_bytes(item.get('size'))}"
+        self._text(p, QRectF(44, 22, tw, 14), meta, self._f(11), theme.TEXT3, elide=True)
+        p.end()
+        return pm
+
+    def _do(self, action: str) -> None:
+        if action in ("playpause", "next", "prev"):
+            if self.demo and self.hub.media:
+                if action == "playpause":
+                    st = self.hub.media.get("status")
+                    self.hub.media["status"] = "Paused" if st == "Playing" else "Playing"
+                self.update()
+                return
+            if self.hub.media_provider:
+                self.hub.media_provider.action(action)
+            return
+        if action == "add_files":
+            self.add_files_dialog()
+            return
+        if action.startswith("open_file:"):
+            self._open_path(action[10:], select=False)
+            return
+        if action.startswith("remove_file:"):
+            self.hub.shelf.remove(action[12:])
+            return
+        if action.startswith("open:"):
+            self._open_path(action[5:], select=True)
+            return
+        if action.startswith("dir:"):
+            self._open_path(action[4:], select=False)
+
+    def add_files_dialog(self) -> None:
+        paths, _filter = QFileDialog.getOpenFileNames(
+            None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*.*)"
+        )
+        if not paths:
+            return
+        added = self.hub.shelf.add(paths)
+        if added:
+            self._last_touch = time.monotonic()
+            self._peek_until = 0.0
+            self.reveal()
+            self._expanded = True
+            self._pinned = True
+            self.update()
+
+    @staticmethod
+    def _open_path(path: str, select: bool) -> None:
+        try:
+            if not path:
+                return
+            if select and os.path.isfile(path):
+                subprocess.Popen(["explorer", "/select," + os.path.normpath(path)])
+            elif os.path.isdir(path):
+                os.startfile(os.path.normpath(path))
+            elif os.path.isfile(path):
+                os.startfile(os.path.normpath(path))
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------- drops
+    @staticmethod
+    def _drop_paths(event) -> list[str]:
+        try:
+            mime = event.mimeData()
+            if not mime.hasUrls():
+                return []
+            out: list[str] = []
+            for url in mime.urls():
+                if url.isLocalFile():
+                    path = url.toLocalFile()
+                    if path:
+                        out.append(path)
+            return out
+        except Exception:
+            return []
+
+    def dragEnterEvent(self, event) -> None:
+        if self._drag_out:
+            event.ignore()
+            return
+        if self._drop_paths(event):
+            event.acceptProposedAction()
+            self._dropping = True
+            self._last_touch = time.monotonic()
+            self.update()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._drag_out:
+            event.ignore()
+            return
+        if self._drop_paths(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._dropping = False
+        self.update()
+
+    def dropEvent(self, event) -> None:
+        if self._drag_out:
+            event.ignore()
+            return
+        paths = self._drop_paths(event)
+        self._dropping = False
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        added = self.hub.shelf.add(paths)
+        if added:
+            self._last_touch = time.monotonic()
+            self._peek_until = 0.0
+            self._expanded = True
+            self._pinned = False
+        self.update()
+
+    # ------------------------------------------------------------ auto hide
+    def reveal(self) -> None:
+        self._user_hidden = False
+        self._hidden_auto = False
+        self._auto_hiding = False
+        self._peek_until = 0.0
+        self._last_touch = time.monotonic()
+        self._fade.stop()
+        self.show()
+        self.raise_()
+        self.setWindowOpacity(1.0)
+
+    def hide_by_user(self) -> None:
+        self._user_hidden = True
+        self._hidden_auto = False
+        self._auto_hiding = False
+        self._fade.stop()
+        self.setWindowOpacity(1.0)
+        self.hide()
+
+    def _fade_out(self) -> None:
+        _LOG.debug("fade_out visible=%s auto_hiding=%s", self.isVisible(), self._auto_hiding)
+        if self._auto_hiding or not self.isVisible():
+            return
+        self._auto_hiding = True
+        self._fade.stop()
+        self._fade.setStartValue(max(0.0, float(self.windowOpacity())))
+        self._fade.setEndValue(0.0)
+        self._fade_target = "hide"
+        self._fade.start()
+
+    def _fade_in(self) -> None:
+        self._fade.stop()
+        self.setWindowOpacity(0.0)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade_target = "show"
+        self._fade.start()
+
+    def _on_fade_finished(self) -> None:
+        target = self._fade_target
+        _LOG.debug("fade finished target=%s", target)
+        self._fade_target = ""
+        if target == "hide":
+            self.hide()
+            self.setWindowOpacity(1.0)
+            self._hidden_auto = True
+            self._auto_hiding = False
+        elif target == "show":
+            self.setWindowOpacity(1.0)
+
+    def _in_hotzone(self) -> bool:
+        try:
+            scr = self.screen() or QGuiApplication.primaryScreen()
+            if scr is None:
+                return False
+            geo = scr.availableGeometry()
+            pos = QCursor.pos()
+            if pos.y() > geo.top() + int(self.cfg.get("hotzone_px", 8)):
+                return False
+            center = self.x() + self.width() // 2
+            return abs(pos.x() - center) <= int(self.cfg.get("hotzone_half_width", 280))
+        except Exception:
+            return False
+
+    def _peek_show(self) -> None:
+        _LOG.debug("peek_show user_hidden=%s hidden_auto=%s visible=%s",
+                  self._user_hidden, self._hidden_auto, self.isVisible())
+        if self._user_hidden:
+            return
+        self._hidden_auto = False
+        self._auto_hiding = False
+        self._last_touch = time.monotonic()
+        self._peek_until = time.monotonic() + max(0.6, float(self.cfg.get("peek_ms", 2000)) / 1000.0)
+        self.show()
+        self.raise_()
+        self._fade_in()
+        _LOG.debug("peek_show done visible=%s", self.isVisible())
+
+    def _watch_cursor(self) -> None:
+        now = time.monotonic()
+        if not self.isVisible():
+            if self._hidden_auto and not self._user_hidden and self._in_hotzone():
+                self._peek_show()
+            return
+        if (self._peek_until and now > self._peek_until and not self._hover
+                and not self._expanded and not self._pinned and not self._dropping
+                and not self._drag_out and self._notification is None):
+            self._peek_until = 0.0
+            self._fade_out()
+
+    # --------------------------------------------------------------- native
+    def nativeEvent(self, eventType, message):
+        try:
+            if bytes(eventType) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_NCHITTEST:
+                    x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                    y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+                    local = self.mapFromGlobal(QPoint(x, y))
+                    if not self._hit(QPointF(local)):
+                        return True, HTTRANSPARENT
+        except Exception:
+            pass
+        return super().nativeEvent(eventType, message)
+
+    def _hit(self, pos: QPointF) -> bool:
+        pill, circle = self._pill_rect, self._circle_rect
+        if pill.isNull():
+            pill, circle = self._rects()
+        r = self._radius()
+        path = QPainterPath()
+        path.addRoundedRect(pill, r, r)
+        if path.contains(pos):
+            return True
+        if circle.width() > 1.0:
+            cpath = QPainterPath()
+            cpath.addEllipse(circle)
+            if cpath.contains(pos):
+                return True
+        return False
+
+
+
