@@ -20,7 +20,7 @@ from ..spring import Ease, Spring
 from .art import ArtCache
 
 WINDOW_W = 480
-WINDOW_H = 600
+WINDOW_H = 660
 TOP = 10
 GAP = 8
 MAX_W = 424
@@ -153,6 +153,8 @@ class Island(QWidget):
             return "download"
         if self.hub.agents:
             return "agent"
+        if any(d.get("connected") for d in self.hub.bluetooth):
+            return "bluetooth"
         if self.hub.files:
             return "file"
         return "idle"
@@ -241,6 +243,8 @@ class Island(QWidget):
             if self._split() is not None:
                 return (312.0, 48.0, 24.0, 46.0)
             return (344.0, 48.0, 24.0, 0.0)
+        if mode == "bluetooth":
+            return (300.0, 48.0, 24.0, 0.0)
         if mode == "file":
             return (288.0, 48.0, 24.0, 0.0)
         return (120.0, 36.0, 18.0, 0.0)
@@ -298,6 +302,20 @@ class Island(QWidget):
             blocks.append(("ag_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
             y += len(shown) * 40
             if len(agents) > len(shown):
+                y += 8
+        bt = self.hub.bluetooth
+        if bt:
+            if blocks:
+                y += 12
+            connected = sum(1 for d in bt if d.get("connected"))
+            value = "spento" if self.hub.bluetooth_radio == "Off" else f"{connected}/{len(bt)}"
+            blocks.append(("bt_header", QRectF(pad, y, MAX_W - 2 * pad, 24), value))
+            y += 24
+            max_bt = int(self.cfg.get("max_bluetooth_rows", 2))
+            shown = bt[:max_bt]
+            blocks.append(("bt_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
+            y += len(shown) * 40
+            if len(bt) > len(shown):
                 y += 8
         files = self.hub.files
         if files:
@@ -421,6 +439,8 @@ class Island(QWidget):
             self._paint_download_compact(p, rect)
         elif mode == "agent":
             self._paint_agent_compact(p, rect)
+        elif mode == "bluetooth":
+            self._paint_bluetooth_compact(p, rect)
         elif mode == "file":
             self._paint_file_compact(p, rect)
         else:
@@ -529,6 +549,33 @@ class Island(QWidget):
         self._text(p, QRectF(tx, rect.top() + 26, tw, 14), sub,
                    self._f(11), theme.TEXT2, elide=True)
 
+    def _paint_bluetooth_compact(self, p: QPainter, rect: QRectF) -> None:
+        devices = [d for d in self.hub.bluetooth if d.get("connected")]
+        if not devices:
+            return
+        pad = 8.0
+        icon = QRectF(rect.left() + pad, rect.center().y() - 14.0, 28, 28)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 12))
+        p.drawRoundedRect(icon, 8.0, 8.0)
+        icons.bluetooth(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.GREEN)
+        p.drawEllipse(QPointF(icon.right() - 3.5, icon.top() + 3.5), 2.4, 2.4)
+
+        tx = icon.right() + 10.0
+        tw = rect.right() - pad - tx
+        first = devices[0]
+        self._text(p, QRectF(tx, rect.top() + 8, tw, 16),
+                   first.get("name") or "Bluetooth", self._f(12, 600), theme.TEXT,
+                   elide=True)
+        if len(devices) == 1:
+            sub = f"{first.get('category') or 'Bluetooth'} \u00b7 Connesso"
+        else:
+            sub = f"{len(devices)} dispositivi connessi"
+        self._text(p, QRectF(tx, rect.top() + 26, tw, 14), sub,
+                   self._f(11), theme.TEXT2, elide=True)
+
     def _paint_idle(self, p: QPainter, rect: QRectF) -> None:
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.alpha(theme.TEXT3, 190))
@@ -627,6 +674,8 @@ class Island(QWidget):
             icons.check(p, icon_rect.adjusted(10, 10, -10, -10), accent, 1.8)
         elif kind == "download":
             icons.download(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
+        elif kind == "bluetooth":
+            icons.bluetooth(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
         else:
             icons.prompt(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
 
@@ -665,6 +714,10 @@ class Island(QWidget):
                 self._paint_header(p, block[1], "Agenti", block[2])
             elif kind == "ag_rows":
                 self._paint_agent_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "bt_header":
+                self._paint_header_value(p, block[1], "Bluetooth", block[2])
+            elif kind == "bt_rows":
+                self._paint_bluetooth_rows(p, block[1], block[2], origin, mouse)
             elif kind == "file_header":
                 self._paint_file_header(p, block[1], block[2], origin, mouse)
             elif kind == "file_rows":
@@ -742,8 +795,11 @@ class Island(QWidget):
             icons.play(p, play_r.adjusted(8, 8, -8, -8), QColor(8, 8, 10))
 
     def _paint_header(self, p: QPainter, rect: QRectF, label: str, count: int) -> None:
+        self._paint_header_value(p, rect, label, str(count))
+
+    def _paint_header_value(self, p: QPainter, rect: QRectF, label: str, value: str) -> None:
         self._text(p, rect, label, self._f(11, 500), theme.TEXT3)
-        self._text(p, rect, str(count), self._f(11, 500), theme.TEXT3,
+        self._text(p, rect, value, self._f(11, 500), theme.TEXT3,
                    align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def _paint_download_rows(self, p: QPainter, rect: QRectF, items: list[dict],
@@ -848,6 +904,41 @@ class Island(QWidget):
             path = item.get("directory") or ""
             if path:
                 self._row_hits.append((row.translated(origin), f"dir:{path}"))
+
+    def _paint_bluetooth_rows(self, p: QPainter, rect: QRectF, items: list[dict],
+                              origin: QPointF, mouse: QPointF) -> None:
+        for i, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + i * 40.0, rect.width(), 40.0)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 8.0, 8.0)
+            connected = bool(item.get("connected"))
+            icon = QRectF(row.left(), row.top() + 8.0, 24.0, 24.0)
+            p.setPen(QPen(theme.BORDER, 1.0))
+            p.setBrush(theme.alpha(theme.TEXT, 10))
+            p.drawRoundedRect(icon, 6.0, 6.0)
+            icons.bluetooth(p, icon.adjusted(6, 6, -6, -6),
+                            theme.TEXT2 if connected else theme.TEXT3, 1.4)
+            if connected:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.GREEN)
+                p.drawEllipse(QPointF(icon.right() - 3.5, icon.top() + 3.5), 2.4, 2.4)
+
+            right_w = 76.0
+            tw = row.width() - 32.0 - right_w
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
+                       item.get("name") or "Dispositivo", self._f(12, 500),
+                       theme.TEXT if connected else theme.TEXT2, elide=True)
+            self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
+                       item.get("category") or "Bluetooth", self._f(11),
+                       theme.TEXT3, elide=True)
+            status = "Connesso" if connected else "Non connesso"
+            color = theme.alpha(theme.GREEN, 230) if connected else theme.TEXT3
+            self._text(p, QRectF(row.right() - right_w, row.top() + 1.0, right_w, 16),
+                       status, self._f(10, 500), color,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._row_hits.append((row.translated(origin), "settings:bluetooth"))
 
     def _paint_file_header(self, p: QPainter, rect: QRectF, count: int,
                            origin: QPointF, mouse: QPointF) -> None:
@@ -1235,6 +1326,12 @@ class Island(QWidget):
         if action.startswith("remove_file:"):
             self.hub.shelf.remove(action[12:])
             return
+        if action == "settings:bluetooth":
+            try:
+                os.startfile("ms-settings:bluetooth")
+            except Exception:
+                pass
+            return
         if action.startswith("open:"):
             self._open_path(action[5:], select=True)
             return
@@ -1451,6 +1548,7 @@ class Island(QWidget):
             if cpath.contains(pos):
                 return True
         return False
+
 
 
 

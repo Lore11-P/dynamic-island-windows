@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, Signal
 from .. import theme
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
+from .bluetooth import BluetoothProvider
 from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
 from .media import MediaProvider
@@ -28,6 +29,10 @@ class Hub(QObject):
         self.shelf = FileShelf(int(cfg.get("max_files", 20)))
         self.files = self.shelf.items()
         self.shelf.changed.connect(self._on_shelf)
+        self.bluetooth: list[dict] = []
+        self.bluetooth_radio = "Unknown"
+        self._bt_connected: set[str] = set()
+        self._bt_primed = False
         self._media_state: dict = {"active": None, "at": 0.0}
         self._dl_items: list[dict] = []
         self._steam_items: list[dict] = []
@@ -41,6 +46,7 @@ class Hub(QObject):
         self.steam_provider: SteamProvider | None = None
         self.agents_provider: ActivitiesProvider | None = None
         self.external_provider: ExternalAgentsProvider | None = None
+        self.bluetooth_provider: BluetoothProvider | None = None
 
         if demo:
             self._load_demo()
@@ -71,6 +77,11 @@ class Hub(QObject):
             self.external_provider = ExternalAgentsProvider(cfg)
             self.external_provider.updated.connect(self._on_external)
             self._providers.append(self.external_provider)
+
+        if cfg.get("show_bluetooth", True):
+            self.bluetooth_provider = BluetoothProvider(cfg)
+            self.bluetooth_provider.updated.connect(self._on_bluetooth)
+            self._providers.append(self.bluetooth_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -114,6 +125,56 @@ class Hub(QObject):
     def _on_external(self, payload: dict) -> None:
         self._external_items = payload.get("sessions") or []
         self._rebuild()
+
+    def _on_bluetooth(self, payload: dict) -> None:
+        devices: list[dict] = []
+        for d in payload.get("devices") or []:
+            if not isinstance(d, dict):
+                continue
+            name = (d.get("name") or "").strip()
+            if not name:
+                continue
+            connected = bool(d.get("connected"))
+            devices.append({
+                "id": d.get("id") or name,
+                "name": name,
+                "address": d.get("address") or "",
+                "connected": connected,
+                "paired": bool(d.get("paired", True)),
+                "status": d.get("status") or ("Connected" if connected else "Disconnected"),
+                "category": d.get("category") or "Bluetooth",
+            })
+        devices.sort(key=lambda x: (not x["connected"], x["name"].lower()))
+        self.bluetooth = devices
+        self.bluetooth_radio = payload.get("radio") or "Unknown"
+
+        if self.bluetooth_radio == "Unknown" and not devices:
+            self.changed.emit()
+            return
+
+        connected_ids = {d["id"] for d in devices if d["connected"]}
+        if not self._bt_primed:
+            self._bt_connected = connected_ids
+            self._bt_primed = True
+        else:
+            new = [d for d in devices if d["connected"] and d["id"] not in self._bt_connected]
+            lost = [d for d in devices if not d["connected"] and d["id"] in self._bt_connected]
+            if new:
+                if len(new) == 1:
+                    title, subtitle = "Dispositivo connesso", new[0]["name"]
+                else:
+                    title, subtitle = f"{len(new)} dispositivi connessi", "Bluetooth"
+                self.notify.emit({"kind": "bluetooth", "title": title,
+                                  "subtitle": subtitle, "accent": theme.GREEN})
+            elif lost:
+                if len(lost) == 1:
+                    title, subtitle = "Dispositivo disconnesso", lost[0]["name"]
+                else:
+                    title, subtitle = f"{len(lost)} dispositivi disconnessi", "Bluetooth"
+                self.notify.emit({"kind": "bluetooth", "title": title,
+                                  "subtitle": subtitle, "accent": theme.ACCENT})
+            self._bt_connected = connected_ids
+        self.changed.emit()
 
     def _on_shelf(self) -> None:
         self.files = self.shelf.items()

@@ -240,3 +240,22 @@ def close(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None:
     p.drawLine(a.topLeft(), a.bottomRight())
     p.drawLine(a.topRight(), a.bottomLeft())
     p.restore()
+
+
+def bluetooth(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None:
+    p.save()
+    p.setPen(_pen(color, width))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    cx = r.center().x()
+    top = r.top() + r.height() * 0.10
+    bottom = r.bottom() - r.height() * 0.10
+    left = r.left() + r.width() * 0.24
+    right = r.right() - r.width() * 0.24
+    p.drawLine(QPointF(cx, top), QPointF(cx, bottom))
+    path = QPainterPath()
+    path.moveTo(cx, top)
+    path.lineTo(right, r.top() + r.height() * 0.30)
+    path.lineTo(left, r.top() + r.height() * 0.70)
+    path.lineTo(cx, bottom)
+    p.drawPath(path)
+    p.restore()
