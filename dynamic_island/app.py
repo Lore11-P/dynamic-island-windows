@@ -7,8 +7,8 @@ import sys
 import traceback
 
 from PySide6.QtCore import QLockFile, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QIcon, QLinearGradient,
-                           QPainter, QPen, QPixmap)
+from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon,
+                           QLinearGradient, QPainter, QPen, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -181,16 +181,25 @@ def main() -> None:
     act_fs.toggled.connect(lambda v: (cfg.__setitem__("hide_fullscreen", bool(v)),
                                       config.save_config(cfg)))
 
-    def set_auto_hide(value: bool) -> None:
-        cfg["auto_hide_ms"] = 45000 if value else 0
+    def set_auto_hide_ms(ms: int) -> None:
+        cfg["auto_hide_ms"] = int(ms)
         config.save_config(cfg)
-        if not value:
+        if island.isVisible():
+            island._cancel_auto_hide()
+        else:
             island.reveal()
 
-    act_auto = menu.addAction("Nascondi automaticamente")
-    act_auto.setCheckable(True)
-    act_auto.setChecked(int(cfg.get("auto_hide_ms", 45000)) > 0)
-    act_auto.toggled.connect(set_auto_hide)
+    auto_menu = menu.addMenu("Nascondi dopo")
+    auto_group = QActionGroup(auto_menu)
+    auto_group.setExclusive(True)
+    current_auto = int(cfg.get("auto_hide_ms", 60000))
+    for label, ms in (("30 secondi", 30000), ("1 minuto", 60000),
+                      ("2 minuti", 120000), ("5 minuti", 300000), ("Mai", 0)):
+        act = auto_menu.addAction(label)
+        act.setCheckable(True)
+        act.setChecked(current_auto == ms)
+        auto_group.addAction(act)
+        act.triggered.connect(lambda checked=False, value=ms: set_auto_hide_ms(value))
 
     act_move = menu.addAction("Sposta sul monitor attivo")
     act_move.triggered.connect(lambda: island.move_to(QGuiApplication.screenAt(QCursor.pos())))
@@ -260,5 +269,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 

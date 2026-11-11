@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import os
@@ -36,7 +36,7 @@ DEFAULT_CONFIG = {
     "max_agent_rows": 2,
     "max_file_rows": 4,
     "max_files": 20,
-    "auto_hide_ms": 45000,
+    "auto_hide_ms": 60000,
     "hotzone_px": 10,
     "hotzone_half_width": 300,
     "peek_ms": 3000,
@@ -67,3 +67,4 @@ def ensure_data_dir() -> None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
+

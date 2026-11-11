@@ -209,8 +209,7 @@ class Island(QWidget):
         auto_ms = int(self.cfg.get("auto_hide_ms", 0) or 0)
         if (auto_ms > 0 and self.isVisible() and not self._hidden_auto
                 and not self._auto_hiding and self._notification is None
-                and not (self._hover or self._expanded or self._pinned
-                         or self._dropping or self._drag_out)
+                and not (self._hover or self._dropping or self._drag_out)
                 and (now - self._last_touch) * 1000.0 > auto_ms):
             self._fade_out()
 
@@ -1165,6 +1164,7 @@ class Island(QWidget):
         self.update()
 
     def enterEvent(self, event) -> None:
+        self._cancel_auto_hide()
         self._hover = True
         self._last_touch = time.monotonic()
         self._peek_until = 0.0
@@ -1210,6 +1210,7 @@ class Island(QWidget):
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             return
+        self._cancel_auto_hide()
         self._last_touch = time.monotonic()
         pos = event.position()
         if self._notification is not None:
@@ -1447,6 +1448,15 @@ class Island(QWidget):
         self.setWindowOpacity(1.0)
         self.hide()
 
+    def _cancel_auto_hide(self) -> None:
+        if self._auto_hiding:
+            self._fade.stop()
+            self._fade_target = ""
+            self._auto_hiding = False
+            self._hidden_auto = False
+            self.setWindowOpacity(1.0)
+        self._last_touch = time.monotonic()
+
     def _fade_out(self) -> None:
         _LOG.debug("fade_out visible=%s auto_hiding=%s", self.isVisible(), self._auto_hiding)
         if self._auto_hiding or not self.isVisible():
@@ -1475,6 +1485,9 @@ class Island(QWidget):
             self.setWindowOpacity(1.0)
             self._hidden_auto = True
             self._auto_hiding = False
+            self._expanded = False
+            self._pinned = False
+            self._peek_until = 0.0
         elif target == "show":
             self.setWindowOpacity(1.0)
 
