@@ -12,7 +12,7 @@ from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import config, theme
+from . import autostart, config, theme
 from .providers.hub import Hub
 from .ui.island import Island
 
@@ -105,6 +105,9 @@ def main() -> None:
         return
 
     cfg = config.load_config()
+    if cfg.get("autostart", True):
+        autostart.ensure()
+
     hub = Hub(cfg, demo=demo)
     island = Island(hub, cfg, demo=demo)
     hub.set_logger(_log)
@@ -200,6 +203,21 @@ def main() -> None:
         act.setChecked(current_auto == ms)
         auto_group.addAction(act)
         act.triggered.connect(lambda checked=False, value=ms: set_auto_hide_ms(value))
+
+    act_startup = menu.addAction("Avvia all'accensione")
+    act_startup.setCheckable(True)
+    act_startup.setChecked(autostart.is_enabled())
+
+    def set_startup(value: bool) -> None:
+        ok = autostart.set_enabled(bool(value))
+        if not ok:
+            act_startup.setChecked(autostart.is_enabled())
+            tray.showMessage("Dynamic Island", "Impossibile aggiornare l'avvio automatico")
+            return
+        cfg["autostart"] = bool(value)
+        config.save_config(cfg)
+
+    act_startup.triggered.connect(set_startup)
 
     act_move = menu.addAction("Sposta sul monitor attivo")
     act_move.triggered.connect(lambda: island.move_to(QGuiApplication.screenAt(QCursor.pos())))
