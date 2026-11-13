@@ -13,7 +13,7 @@ from PySide6.QtCore import (QEasingCurve, QMimeData, QPoint, QPointF, QPropertyA
 from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
                            QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap)
-from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
 from .. import config, icons, theme
 from ..spring import Ease, Spring
@@ -108,6 +108,14 @@ class Island(QWidget):
         self._cursor_timer.setInterval(200)
         self._cursor_timer.timeout.connect(self._watch_cursor)
         self._cursor_timer.start()
+
+        self._inside_press = False
+        self._dialog_open = False
+        self._mouse_down = self._mouse_buttons_down()
+        self._outside_timer = QTimer(self)
+        self._outside_timer.setInterval(40)
+        self._outside_timer.timeout.connect(self._watch_outside_click)
+        self._outside_timer.start()
 
         self._last_tick = time.monotonic()
         self._timer = QTimer(self)
@@ -675,6 +683,8 @@ class Island(QWidget):
             icons.download(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
         elif kind == "bluetooth":
             icons.bluetooth(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
+        elif kind == "error":
+            icons.close(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
         else:
             icons.prompt(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
 
@@ -970,18 +980,28 @@ class Island(QWidget):
             else:
                 icons.file_icon(p, icon.adjusted(6, 6, -6, -6), color, 1.3)
 
-            tw = row.width() - 32.0 - 32.0
+            can_convert = bool(exists and self.hub.can_convert(item["path"]))
+            converting = self.hub.conversions.get(item["path"]) if exists else None
+            tw = row.width() - 32.0 - (60.0 if can_convert else 32.0)
             self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
                        item.get("name") or "File", self._f(12, 500),
                        theme.TEXT if exists else theme.TEXT3, elide=True)
             if not exists:
                 meta = "Non trovato"
+            elif converting:
+                meta = f"Conversione in {converting.upper()}\u2026"
             elif item.get("is_dir"):
                 meta = "Cartella"
             else:
                 meta = f"{item.get('ext') or 'File'} \u00b7 {theme.format_bytes(item.get('size'))}"
             self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
                        meta, self._f(11), theme.TEXT3, elide=True)
+
+            if can_convert:
+                cv = QRectF(row.right() - 52.0, row.top() + 8.0, 24.0, 24.0)
+                icons.convert(p, cv.adjusted(5, 5, -5, -5),
+                              theme.TEXT if cv.contains(mouse) else theme.TEXT3, 1.3)
+                self._buttons.append((cv.translated(origin), f"convert:{item['path']}"))
 
             rm = QRectF(row.right() - 24.0, row.top() + 8.0, 24.0, 24.0)
             icons.close(p, rm.adjusted(5, 5, -5, -5),
@@ -1212,6 +1232,7 @@ class Island(QWidget):
             return
         self._cancel_auto_hide()
         self._last_touch = time.monotonic()
+        self._inside_press = True
         pos = event.position()
         if self._notification is not None:
             self._notification = None
@@ -1246,6 +1267,7 @@ class Island(QWidget):
             data = self._file_drag
             self._file_drag = None
             self._do("open_file:" + data.get("path", ""))
+        self._inside_press = False
         super().mouseReleaseEvent(event)
 
     def _start_file_drag(self) -> None:
@@ -1269,6 +1291,7 @@ class Island(QWidget):
             drag.exec(Qt.DropAction.CopyAction)
         finally:
             self._drag_out = False
+            self._inside_press = False
             self._last_touch = time.monotonic()
             if not self._hover and not self._pinned:
                 self._leave_timer.start(int(self.cfg.get("hover_collapse_ms", 480)))
@@ -1327,6 +1350,9 @@ class Island(QWidget):
         if action.startswith("remove_file:"):
             self.hub.shelf.remove(action[12:])
             return
+        if action.startswith("convert:"):
+            self._open_convert_menu(action[8:])
+            return
         if action == "settings:bluetooth":
             try:
                 os.startfile("ms-settings:bluetooth")
@@ -1340,9 +1366,14 @@ class Island(QWidget):
             self._open_path(action[4:], select=False)
 
     def add_files_dialog(self) -> None:
-        paths, _filter = QFileDialog.getOpenFileNames(
-            None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*.*)"
-        )
+        self._dialog_open = True
+        try:
+            paths, _filter = QFileDialog.getOpenFileNames(
+                None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*.*)"
+            )
+        finally:
+            self._dialog_open = False
+            self._inside_press = False
         if not paths:
             return
         added = self.hub.shelf.add(paths)
@@ -1353,6 +1384,47 @@ class Island(QWidget):
             self._expanded = True
             self._pinned = True
             self.update()
+
+    def _open_convert_menu(self, path: str) -> None:
+        try:
+            if self.hub.conversions.get(path):
+                return
+            groups = self.hub.conversion_groups(path)
+            if not groups:
+                return
+            menu = QMenu(self)
+            menu.setToolTipsVisible(True)
+            style = (
+                "QMenu { background: #141416; color: #ededed;"
+                " border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;"
+                " padding: 6px; font-family: 'Segoe UI'; font-size: 12px; }"
+                "QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; }"
+                "QMenu::item:selected { background: rgba(255,255,255,0.08); }"
+                "QMenu::item:disabled { color: #6f6f76; }"
+                "QMenu::separator { height: 1px; background: rgba(255,255,255,0.06);"
+                " margin: 4px 8px; }"
+            )
+            menu.setStyleSheet(style)
+            for title, items in groups:
+                sub = menu.addMenu(title)
+                sub.setStyleSheet(style)
+                for item in items:
+                    label = f"{item['label']} (.{item['ext']})"
+                    if item["available"]:
+                        action = sub.addAction(label)
+                        action.triggered.connect(
+                            lambda checked=False, ext=item["ext"], src=path:
+                            self.hub.convert_file(src, ext)
+                        )
+                    else:
+                        action = sub.addAction(
+                            f"{label}  \u00b7  {item.get('reason') or 'non disponibile'}"
+                        )
+                        action.setEnabled(False)
+            self._inside_press = False
+            menu.exec(QCursor.pos())
+        finally:
+            self._inside_press = False
 
     @staticmethod
     def _open_path(path: str, select: bool) -> None:
@@ -1518,6 +1590,45 @@ class Island(QWidget):
         self.raise_()
         self._fade_in()
         _LOG.debug("peek_show done visible=%s", self.isVisible())
+
+    @staticmethod
+    def _mouse_buttons_down() -> bool:
+        try:
+            user32 = ctypes.windll.user32
+            return bool((user32.GetAsyncKeyState(0x01) & 0x8000) or
+                        (user32.GetAsyncKeyState(0x02) & 0x8000))
+        except Exception:
+            return False
+
+    def _watch_outside_click(self) -> None:
+        down = self._mouse_buttons_down()
+        was = self._mouse_down
+        self._mouse_down = down
+        if not down or was:
+            return
+        if (not self.isVisible() or self._user_hidden or self._inside_press
+                or self._dialog_open or self._dropping or self._drag_out):
+            return
+        pos = QCursor.pos()
+        try:
+            for widget in QApplication.topLevelWidgets():
+                if isinstance(widget, QMenu) and widget.isVisible():
+                    if widget.rect().contains(widget.mapFromGlobal(pos)):
+                        return
+        except Exception:
+            pass
+        if not self._hit(QPointF(self.mapFromGlobal(pos))):
+            self._dismiss_outside()
+
+    def _dismiss_outside(self) -> None:
+        self._hover = False
+        self._hover_timer.stop()
+        self._leave_timer.stop()
+        self._expanded = False
+        self._pinned = False
+        self._peek_until = 0.0
+        self._last_touch = time.monotonic()
+        self._fade_out()
 
     def _watch_cursor(self) -> None:
         now = time.monotonic()

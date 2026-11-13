@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from .. import theme
+from ..convert import ConversionManager
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
 from .bluetooth import BluetoothProvider
@@ -33,6 +34,11 @@ class Hub(QObject):
         self.bluetooth_radio = "Unknown"
         self._bt_connected: set[str] = set()
         self._bt_primed = False
+        self.converter = ConversionManager()
+        self.conversions: dict[str, str] = {}
+        self.converter.started.connect(self._on_convert_started)
+        self.converter.finished.connect(self._on_convert_finished)
+        self.converter.failed.connect(self._on_convert_failed)
         self._media_state: dict = {"active": None, "at": 0.0}
         self._dl_items: list[dict] = []
         self._steam_items: list[dict] = []
@@ -179,6 +185,43 @@ class Hub(QObject):
     def _on_shelf(self) -> None:
         self.files = self.shelf.items()
         self.changed.emit()
+
+    def _on_convert_started(self, job: str, src: str, target: str) -> None:
+        self.conversions[src] = target
+        self.changed.emit()
+
+    def _on_convert_finished(self, job: str, src: str, out: str) -> None:
+        self.conversions.pop(src, None)
+        self.shelf.add([out])
+        ext = os.path.splitext(out)[1].lstrip(".").upper()
+        self.notify.emit({
+            "kind": "complete",
+            "title": "Conversione completata",
+            "subtitle": f"{os.path.basename(src)} \u2192 {ext}",
+            "accent": theme.GREEN,
+        })
+        self.changed.emit()
+
+    def _on_convert_failed(self, job: str, src: str, target: str, error: str) -> None:
+        self.conversions.pop(src, None)
+        self._log(f"conversion failed: {src} -> {target}: {error}")
+        clean = " ".join(str(error).split())
+        self.notify.emit({
+            "kind": "error",
+            "title": "Conversione non riuscita",
+            "subtitle": f"{os.path.basename(src)}: {clean}"[:160],
+            "accent": theme.RED,
+        })
+        self.changed.emit()
+
+    def conversion_groups(self, path) -> list[tuple[str, list[dict]]]:
+        return self.converter.groups_for(path)
+
+    def can_convert(self, path) -> bool:
+        return self.converter.can_convert(path)
+
+    def convert_file(self, path, target: str) -> bool:
+        return self.converter.start(path, target)
 
     def add_files(self, paths) -> int:
         return self.shelf.add(paths)

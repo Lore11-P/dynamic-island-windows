@@ -259,3 +259,19 @@ def bluetooth(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None
     path.lineTo(cx, bottom)
     p.drawPath(path)
     p.restore()
+
+
+def convert(p: QPainter, r: QRectF, color: QColor, width: float = 1.4) -> None:
+    p.save()
+    p.setPen(_pen(color, width))
+    x1 = r.left() + r.width() * 0.20
+    x2 = r.right() - r.width() * 0.20
+    y1 = r.top() + r.height() * 0.36
+    y2 = r.top() + r.height() * 0.64
+    p.drawLine(QPointF(x1, y1), QPointF(x2, y1))
+    p.drawLine(QPointF(x2, y1), QPointF(x2 - r.width() * 0.15, y1 - r.height() * 0.13))
+    p.drawLine(QPointF(x2, y1), QPointF(x2 - r.width() * 0.15, y1 + r.height() * 0.13))
+    p.drawLine(QPointF(x2, y2), QPointF(x1, y2))
+    p.drawLine(QPointF(x1, y2), QPointF(x1 + r.width() * 0.15, y2 - r.height() * 0.13))
+    p.drawLine(QPointF(x1, y2), QPointF(x1 + r.width() * 0.15, y2 + r.height() * 0.13))
+    p.restore()
