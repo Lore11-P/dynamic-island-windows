@@ -275,3 +275,15 @@ def convert(p: QPainter, r: QRectF, color: QColor, width: float = 1.4) -> None:
     p.drawLine(QPointF(x1, y2), QPointF(x1 + r.width() * 0.15, y2 - r.height() * 0.13))
     p.drawLine(QPointF(x1, y2), QPointF(x1 + r.width() * 0.15, y2 + r.height() * 0.13))
     p.restore()
+
+
+def moon(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None:
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    outer = QPainterPath()
+    outer.addEllipse(r)
+    inner = QPainterPath()
+    inner.addEllipse(r.translated(r.width() * 0.32, -r.height() * 0.12))
+    p.drawPath(outer.subtracted(inner))
+    p.restore()

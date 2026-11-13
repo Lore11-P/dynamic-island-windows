@@ -151,6 +151,8 @@ def main() -> None:
                 island._expanded = False
                 island._pinned = False
                 island.update()
+            elif data == b"focus":
+                island.set_focus_mode(not island._focus_mode)
             else:
                 toggle_island()
             conn.disconnectFromServer()
@@ -175,6 +177,17 @@ def main() -> None:
 
     act_expand = menu.addAction("Espandi / Comprimi")
     act_expand.triggered.connect(toggle_expand)
+
+    act_focus = menu.addAction("Modalit\u00e0 concentrazione")
+    act_focus.setCheckable(True)
+    act_focus.toggled.connect(island.set_focus_mode)
+
+    def sync_focus(value: bool) -> None:
+        act_focus.blockSignals(True)
+        act_focus.setChecked(bool(value))
+        act_focus.blockSignals(False)
+
+    island.focus_changed.connect(sync_focus)
 
     menu.addSeparator()
 

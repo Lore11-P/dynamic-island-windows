@@ -9,7 +9,7 @@ import time
 from ctypes import wintypes
 
 from PySide6.QtCore import (QEasingCurve, QMimeData, QPoint, QPointF, QPropertyAnimation,
-                            QRectF, Qt, QTimer, QUrl)
+                            QRectF, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
                            QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap)
@@ -33,6 +33,8 @@ _LOG = logging.getLogger("island")
 
 
 class Island(QWidget):
+    focus_changed = Signal(bool)
+
     def __init__(self, hub, cfg: dict, demo: bool = False):
         super().__init__(None)
         self.hub = hub
@@ -78,6 +80,7 @@ class Island(QWidget):
         self._pinned = False
         self._hover = False
         self._dropping = False
+        self._focus_mode = False
         self._file_drag: dict | None = None
         self._drag_out = False
         self._notification: dict | None = None
@@ -217,9 +220,15 @@ class Island(QWidget):
         auto_ms = int(self.cfg.get("auto_hide_ms", 0) or 0)
         if (auto_ms > 0 and self.isVisible() and not self._hidden_auto
                 and not self._auto_hiding and self._notification is None
+                and not self._focus_mode
                 and not (self._hover or self._dropping or self._drag_out)
                 and (now - self._last_touch) * 1000.0 > auto_ms):
             self._fade_out()
+
+        if self._focus_mode:
+            if moving:
+                self.update()
+            return
 
         if not self.isVisible():
             return
@@ -231,6 +240,8 @@ class Island(QWidget):
 
     # -------------------------------------------------------------- geometry
     def _target(self) -> tuple[float, float, float, float]:
+        if self._focus_mode:
+            return (300.0, 60.0, 30.0, 0.0)
         if self._dropping:
             return (400.0, 128.0, 26.0, 0.0)
         if self._notification is not None:
@@ -360,7 +371,7 @@ class Island(QWidget):
         self._buttons = []
         self._row_hits = []
 
-        if circle.width() > 1.0:
+        if circle.width() > 1.0 and not self._focus_mode:
             self._draw_surface(p, circle, circle.width() / 2.0)
         self._draw_surface(p, pill, self._radius())
 
@@ -373,7 +384,9 @@ class Island(QWidget):
         p.save()
         p.setClipPath(clip)
 
-        if self._dropping:
+        if self._focus_mode:
+            self._paint_focus(p, pill)
+        elif self._dropping:
             self._paint_drop(p, pill)
         elif self._notification is not None:
             self._paint_notification(p, pill)
@@ -392,12 +405,12 @@ class Island(QWidget):
                     self._paint_expanded(p, pill)
                     p.restore()
 
-        if circle.width() > 1.0:
+        if circle.width() > 1.0 and not self._focus_mode:
             self._paint_circle(p, circle)
 
         p.restore()
 
-        if circle.width() > 1.0:
+        if circle.width() > 1.0 and not self._focus_mode:
             hidden = self._hidden_count()
             if hidden > 0:
                 self._paint_badge(p, circle, hidden)
@@ -640,7 +653,7 @@ class Island(QWidget):
 
     # ---------------------------------------------------------- notification
     def show_notification(self, payload: dict) -> None:
-        if self._user_hidden:
+        if self._user_hidden or self._focus_mode:
             return
         self._notification = dict(payload)
         self._notif_start = time.monotonic()
@@ -703,6 +716,27 @@ class Island(QWidget):
         p.setBrush(accent)
         p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * left, 2.0), 1.0, 1.0)
         p.restore()
+
+    def _paint_focus(self, p: QPainter, rect: QRectF) -> None:
+        accent = theme.ACCENT
+        d = 34.0
+        icon_rect = QRectF(rect.left() + 14.0, rect.center().y() - d / 2.0, d, d)
+        p.setPen(QPen(theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.TEXT, 10))
+        p.drawEllipse(icon_rect)
+        icons.moon(p, icon_rect.adjusted(10, 10, -10, -10), accent, 1.6)
+
+        text_x = icon_rect.right() + 12.0
+        text_w = rect.right() - text_x - 16.0
+        self._text(p, QRectF(text_x, rect.top() + 10, text_w, 18),
+                   "Concentrazione attiva", self._f(13, 600), theme.TEXT, elide=True)
+        self._text(p, QRectF(text_x, rect.top() + 29, text_w, 15),
+                   "Clicca per disattivare", self._f(11), theme.TEXT2, elide=True)
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.alpha(accent, 170))
+        p.drawRoundedRect(QRectF(rect.left() + 16.0, rect.bottom() - 4.0,
+                                 rect.width() - 32.0, 2.0), 1.0, 1.0)
 
     # ------------------------------------------------------------- expanded
     def _paint_expanded(self, p: QPainter, pill: QRectF) -> None:
@@ -1171,7 +1205,8 @@ class Island(QWidget):
 
     # ------------------------------------------------------------- events
     def _expand_from_hover(self) -> None:
-        if self._notification is not None or not self._hover or self._expanded:
+        if (self._focus_mode or self._notification is not None
+                or not self._hover or self._expanded):
             return
         self._expanded = True
         self._pinned = False
@@ -1189,7 +1224,8 @@ class Island(QWidget):
         self._last_touch = time.monotonic()
         self._peek_until = 0.0
         self._leave_timer.stop()
-        if not self._expanded and self._notification is None:
+        if (not self._focus_mode and not self._expanded
+                and self._notification is None):
             self._hover_timer.start(int(self.cfg.get("hover_expand_ms", 160)))
         super().enterEvent(event)
 
@@ -1206,6 +1242,12 @@ class Island(QWidget):
             if abs(delta.x()) + abs(delta.y()) >= QApplication.startDragDistance():
                 self._start_file_drag()
                 return
+        if self._focus_mode:
+            self._mouse = event.position()
+            self._last_touch = time.monotonic()
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            super().mouseMoveEvent(event)
+            return
         self._mouse = event.position()
         self._last_touch = time.monotonic()
         cursor = Qt.CursorShape.ArrowCursor
@@ -1229,6 +1271,9 @@ class Island(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._focus_mode:
+            self.set_focus_mode(False)
             return
         self._cancel_auto_hide()
         self._last_touch = time.monotonic()
@@ -1458,7 +1503,7 @@ class Island(QWidget):
             return []
 
     def dragEnterEvent(self, event) -> None:
-        if self._drag_out:
+        if self._drag_out or self._focus_mode:
             event.ignore()
             return
         if self._drop_paths(event):
@@ -1470,7 +1515,7 @@ class Island(QWidget):
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if self._drag_out:
+        if self._drag_out or self._focus_mode:
             event.ignore()
             return
         if self._drop_paths(event):
@@ -1483,7 +1528,7 @@ class Island(QWidget):
         self.update()
 
     def dropEvent(self, event) -> None:
-        if self._drag_out:
+        if self._drag_out or self._focus_mode:
             event.ignore()
             return
         paths = self._drop_paths(event)
@@ -1501,6 +1546,36 @@ class Island(QWidget):
         self.update()
 
     # ------------------------------------------------------------ auto hide
+    def set_focus_mode(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._focus_mode:
+            return
+        self._focus_mode = value
+        self._last_touch = time.monotonic()
+        self._hover = False
+        self._hover_timer.stop()
+        self._leave_timer.stop()
+        self._expanded = False
+        self._pinned = False
+        self._notification = None
+        self._peek_until = 0.0
+        self._inside_press = False
+        self._file_drag = None
+        self._dropping = False
+        self._fade.stop()
+        self._fade_target = ""
+        self._auto_hiding = False
+        self._hidden_auto = False
+        self._user_hidden = False
+        self.setWindowOpacity(1.0)
+        if value:
+            self.show()
+            self.raise_()
+        else:
+            self.reveal()
+        self.update()
+        self.focus_changed.emit(value)
+
     def reveal(self) -> None:
         self._user_hidden = False
         self._hidden_auto = False
@@ -1580,7 +1655,7 @@ class Island(QWidget):
     def _peek_show(self) -> None:
         _LOG.debug("peek_show user_hidden=%s hidden_auto=%s visible=%s",
                   self._user_hidden, self._hidden_auto, self.isVisible())
-        if self._user_hidden:
+        if self._user_hidden or self._focus_mode:
             return
         self._hidden_auto = False
         self._auto_hiding = False
@@ -1607,7 +1682,8 @@ class Island(QWidget):
         if not down or was:
             return
         if (not self.isVisible() or self._user_hidden or self._inside_press
-                or self._dialog_open or self._dropping or self._drag_out):
+                or self._dialog_open or self._dropping or self._drag_out
+                or self._focus_mode):
             return
         pos = QCursor.pos()
         try:
@@ -1632,6 +1708,8 @@ class Island(QWidget):
 
     def _watch_cursor(self) -> None:
         now = time.monotonic()
+        if self._focus_mode:
+            return
         if not self.isVisible():
             if self._hidden_auto and not self._user_hidden and self._in_hotzone():
                 self._peek_show()
