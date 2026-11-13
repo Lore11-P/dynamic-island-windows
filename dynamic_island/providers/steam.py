@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Signal
 
 _PAIR_RE = re.compile(r'"([^"]+)"\s+"([^"]*)"')
 _PATH_RE = re.compile(r'"path"\s+"([^"]+)"')
+STALE_DOWNLOAD_S = 10 * 60
 
 
 def _find_steam() -> Path | None:
@@ -151,12 +152,38 @@ class SteamProvider(QObject):
                 except ValueError:
                     continue
 
+                try:
+                    manifest_mtime = manifest.stat().st_mtime
+                except OSError:
+                    manifest_mtime = 0.0
                 downloading_dir = apps / "downloading" / str(appid)
+                download_mtime = 0.0
+                if downloading_dir.is_dir():
+                    try:
+                        download_mtime = downloading_dir.stat().st_mtime
+                    except OSError:
+                        pass
+                    try:
+                        with os.scandir(downloading_dir) as entries:
+                            for index, entry in enumerate(entries):
+                                if index >= 64:
+                                    break
+                                try:
+                                    download_mtime = max(download_mtime, entry.stat().st_mtime)
+                                except OSError:
+                                    continue
+                    except OSError:
+                        pass
+
                 active = total > 0 and downloaded < total and (
                     bool(state & 2) or downloading_dir.is_dir() or bool(state & 8)
                 )
+                newest = max(manifest_mtime, download_mtime)
+                if active and newest > 0 and (now - newest) > STALE_DOWNLOAD_S:
+                    active = False
                 if not active:
-                    if self._primed and appid in self._prev_active:
+                    finished = bool(state & 4) or (total > 0 and downloaded >= total)
+                    if self._primed and appid in self._prev_active and finished:
                         self.completed.emit({
                             "kind": "steam",
                             "name": name,
@@ -187,7 +214,7 @@ class SteamProvider(QObject):
                     "speed": speed,
                     "progress": (downloaded / total) if total > 0 else None,
                     "queued": queued,
-                    "mtime": manifest.stat().st_mtime if manifest.exists() else now,
+                    "mtime": manifest_mtime or now,
                 })
 
         for appid in list(self._prev):
