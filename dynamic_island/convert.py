@@ -145,12 +145,33 @@ def _find_rar() -> Path | None:
     return candidate if candidate.exists() else None
 
 
+def _find_soffice() -> Path | None:
+    found = _which("soffice")
+    if found:
+        return found
+    candidates = [
+        Path(r"C:\Program Files\LibreOffice\program\soffice.exe"),
+        Path(r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"),
+    ]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        candidates.extend([
+            Path(local) / "LibreOffice" / "program" / "soffice.exe",
+            Path(local) / "Programs" / "LibreOffice" / "program" / "soffice.exe",
+        ])
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
 class Tools:
     def __init__(self):
         self.ffmpeg = _which("ffmpeg")
         self.blender = _find_blender()
         self.sevenzip = _find_sevenzip()
         self.rar = _find_rar()
+        self.soffice = _find_soffice()
         self.pillow = _module("PIL")
         self.heif = _module("pillow_heif")
         self.rawpy = _module("rawpy")
@@ -230,37 +251,66 @@ def _available(tools: Tools, category: str, src_ext: str, target: str) -> tuple[
         return True, ""
 
     if category == "document":
-        if target in ("doc", "pages", "mobi"):
-            reason = {
-                "doc": "serve LibreOffice",
-                "pages": "Pages non supportato",
-                "mobi": "serve Calibre",
-            }[target]
+        if target in ("pages", "mobi"):
+            reason = {"pages": "Pages non supportato", "mobi": "serve Calibre"}[target]
             return False, reason
-        if src_ext in ("doc", "pages", "mobi"):
+        if src_ext in ("pages", "mobi"):
             return False, "formato sorgente non supportato"
+
+        office_src = src_ext in ("docx", "doc", "odt", "rtf", "txt")
         if target in ("png", "jpg"):
             if src_ext != "pdf":
                 return False, "solo da PDF"
             return (tools.pdfium, "pypdfium2 non installato" if not tools.pdfium else "")
-        if target == "pdf":
-            if not tools.reportlab:
-                return False, "reportlab non installato"
-            if src_ext not in ("txt", "md", "markdown") and not tools.pandoc:
-                return False, "pandoc non installato"
-            return True, ""
-        if target in ("txt", "md"):
-            if src_ext == "pdf":
+
+        if src_ext == "pdf":
+            if target in ("docx", "doc", "odt", "rtf"):
+                if tools.soffice:
+                    return True, ""
+                if target != "doc" and tools.pandoc and tools.pypdf:
+                    return True, ""
+                return False, "serve LibreOffice"
+            if target in ("txt", "md"):
                 return (tools.pypdf, "pypdf non installato" if not tools.pypdf else "")
-            if src_ext in ("txt", "md", "markdown"):
+            if target in ("epub", "tex"):
+                ok = tools.pandoc and tools.pypdf
+                return (ok, "pandoc/pypdf non installati" if not ok else "")
+            return False, "non supportato"
+
+        if target == "pdf":
+            if office_src and tools.soffice:
                 return True, ""
-            return (tools.pandoc, "pandoc non installato" if not tools.pandoc else "")
-        if target in ("docx", "odt", "rtf", "epub", "tex"):
-            if not tools.pandoc:
-                return False, "pandoc non installato"
-            if src_ext == "pdf" and not tools.pypdf:
-                return False, "pypdf non installato"
-            return True, ""
+            if src_ext in ("md", "markdown", "tex", "epub") and tools.pandoc and tools.soffice:
+                return True, ""
+            if src_ext in ("txt", "md", "markdown") and tools.reportlab:
+                return True, ""
+            if tools.reportlab and tools.pandoc and src_ext != "doc":
+                return True, ""
+            return False, "serve LibreOffice o reportlab"
+
+        if target in ("docx", "doc", "odt", "rtf", "txt"):
+            if office_src and tools.soffice:
+                return True, ""
+            if target == "doc":
+                return False, "converti prima in DOCX"
+            if src_ext in ("txt", "md", "markdown") and target == "txt":
+                return True, ""
+            if src_ext in ("docx", "odt", "rtf", "txt", "md", "markdown", "tex", "epub") and target in ("docx", "odt", "rtf"):
+                return (tools.pandoc, "pandoc non installato" if not tools.pandoc else "")
+            if src_ext in ("docx", "odt", "rtf") and target == "txt":
+                return (tools.pandoc, "pandoc non installato" if not tools.pandoc else "")
+            return False, "non supportato"
+
+        if target in ("md", "epub", "tex"):
+            if src_ext in ("txt", "md", "markdown") and target == "md":
+                return True, ""
+            if src_ext == "doc":
+                return False, "converti prima in DOCX"
+            if target == "md" and src_ext in ("docx", "odt", "rtf", "epub", "tex") and tools.pandoc:
+                return True, ""
+            if target in ("epub", "tex") and src_ext in ("docx", "odt", "rtf", "epub", "tex", "md", "markdown", "txt") and tools.pandoc:
+                return True, ""
+            return False, "pandoc non installato"
         return False, "non supportato"
 
     if category == "3d":
@@ -621,14 +671,58 @@ def _convert_media(src: Path, target: str, out: Path, tools: Tools) -> Path:
     return _require(out)
 
 
+def _libreoffice_convert(src: Path, target: str, out: Path, tools: Tools,
+                         infilter: str | None = None) -> Path:
+    if not tools.soffice:
+        raise RuntimeError("LibreOffice non trovato")
+    filters = {
+        "pdf": "pdf",
+        "docx": "docx",
+        "doc": "doc:MS Word 97",
+        "odt": "odt",
+        "rtf": "rtf",
+        "txt": "txt:Text",
+    }
+    filt = filters.get(target)
+    if not filt:
+        raise RuntimeError("formato documento non supportato")
+    tmpdir = Path(tempfile.mkdtemp(prefix="island_lo_"))
+    profile = tmpdir / "profile"
+    outdir = tmpdir / "out"
+    outdir.mkdir(parents=True, exist_ok=True)
+    try:
+        profile_url = "file:///" + profile.as_posix().lstrip("/")
+        cmd = [str(tools.soffice), f"-env:UserInstallation={profile_url}",
+               "--headless", "--norestore"]
+        if infilter:
+            cmd.append(f"--infilter={infilter}")
+        cmd += ["--convert-to", filt, "--outdir", str(outdir), str(src)]
+        _run(cmd, timeout=900)
+        produced = outdir / f"{src.stem}.{target}"
+        if not produced.exists():
+            candidates = sorted(outdir.glob(f"*.{target}"),
+                                key=lambda p: p.stat().st_mtime)
+            produced = candidates[-1] if candidates else None
+        if produced is None or not produced.exists():
+            raise RuntimeError("LibreOffice non ha creato il file")
+        shutil.move(str(produced), str(out))
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return _require(out)
+
+
 def _convert_document(src: Path, target: str, out: Path) -> Path:
     ext = _ext(src)
+    tools = get_tools()
     if ext == "pdf":
         if target in ("png", "jpg"):
             _pdf_page_image(src, out, target)
             return _require(out)
+        if target in ("docx", "doc", "odt", "rtf") and tools.soffice:
+            _libreoffice_convert(src, target, out, tools, infilter="writer_pdf_import")
+            return _require(out)
         text = _pdf_text(src)
-        if target == "txt" or target == "md":
+        if target in ("txt", "md"):
             out.write_text(text, encoding="utf-8")
             return _require(out, allow_empty=True)
         if target in ("docx", "odt", "rtf", "epub", "tex"):
@@ -641,6 +735,21 @@ def _convert_document(src: Path, target: str, out: Path) -> Path:
                 shutil.rmtree(tmpdir, ignore_errors=True)
             return _require(out)
         raise RuntimeError("conversione documento non supportata")
+
+    if ext in ("md", "markdown", "tex", "epub") and target == "pdf" and tools.soffice and tools.pandoc:
+        tmpdir = Path(tempfile.mkdtemp(prefix="island_doc_"))
+        tmp_docx = tmpdir / "document.docx"
+        try:
+            _pandoc_convert(src, "docx", tmp_docx)
+            _libreoffice_convert(tmp_docx, "pdf", out, tools)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        return _require(out)
+
+    if ext in ("docx", "doc", "odt", "rtf", "txt") and target in (
+            "pdf", "docx", "doc", "odt", "rtf", "txt") and tools.soffice:
+        _libreoffice_convert(src, target, out, tools)
+        return _require(out)
 
     if target == "pdf":
         text = _doc_text(src)
