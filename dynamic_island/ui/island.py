@@ -325,6 +325,16 @@ class Island(QWidget):
             y += len(shown) * 40
             if len(agents) > len(shown):
                 y += 8
+        usage = self.hub.opencode_usage
+        if usage:
+            oc_rows, oc_plan = self._opencode_rows(usage)
+            if oc_rows:
+                if blocks:
+                    y += 12
+                blocks.append(("oc_header", QRectF(pad, y, MAX_W - 2 * pad, 24), oc_plan))
+                y += 24
+                blocks.append(("oc_rows", QRectF(pad, y, MAX_W - 2 * pad, len(oc_rows) * 26), oc_rows))
+                y += len(oc_rows) * 26
         bt = self.hub.bluetooth
         if bt:
             if blocks:
@@ -359,6 +369,33 @@ class Island(QWidget):
             blocks.append(("empty", QRectF(pad, y, MAX_W - 2 * pad, 72)))
             y += 72
         return blocks, y + 16
+
+    def _opencode_rows(self, usage: dict) -> tuple[list[tuple[str, float, bool]], str]:
+        go = usage.get("go") if isinstance(usage, dict) else None
+        rows: list[tuple[str, float, bool]] = []
+        if isinstance(go, dict):
+            for label, key in (("5 ore", "rolling"), ("Settimana", "weekly"),
+                               ("Mese", "monthly")):
+                meter = go.get(key)
+                if not isinstance(meter, dict):
+                    continue
+                try:
+                    pct = float(meter.get("percent") or 0.0)
+                except (TypeError, ValueError):
+                    pct = 0.0
+                rows.append((label, pct, bool(meter.get("limited"))))
+            return rows, "Go"
+        for budget in (usage.get("budgets") or [])[:2]:
+            if not isinstance(budget, dict):
+                continue
+            try:
+                limit = float(budget.get("limit") or 0.0)
+                spent = float(budget.get("spent") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            pct = (spent / limit * 100.0) if limit > 0 else 0.0
+            rows.append(("Budget", pct, False))
+        return rows, "Console"
 
     # ---------------------------------------------------------------- paint
     def paintEvent(self, event) -> None:
@@ -766,6 +803,10 @@ class Island(QWidget):
                 self._paint_header(p, block[1], "Agenti", block[2])
             elif kind == "ag_rows":
                 self._paint_agent_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "oc_header":
+                self._paint_header_value(p, block[1], "OpenCode", block[2])
+            elif kind == "oc_rows":
+                self._paint_opencode_rows(p, block[1], block[2])
             elif kind == "bt_header":
                 self._paint_header_value(p, block[1], "Bluetooth", block[2])
             elif kind == "bt_rows":
@@ -956,6 +997,28 @@ class Island(QWidget):
             path = item.get("directory") or ""
             if path:
                 self._row_hits.append((row.translated(origin), f"dir:{path}"))
+
+    def _paint_opencode_rows(self, p: QPainter, rect: QRectF,
+                             rows: list[tuple[str, float, bool]]) -> None:
+        for i, (label, pct, limited) in enumerate(rows):
+            row = QRectF(rect.left(), rect.top() + i * 26.0, rect.width(), 26.0)
+            pct = max(0.0, min(100.0, float(pct)))
+            color = theme.RED if (limited or pct >= 90.0) else theme.ACCENT
+            self._text(p, QRectF(row.left(), row.top(), 80.0, 26.0), label,
+                       self._f(11), theme.TEXT2)
+            bar = QRectF(row.left() + 84.0, row.center().y() - 1.5,
+                         max(10.0, row.width() - 84.0 - 46.0), 3.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.TRACK)
+            p.drawRoundedRect(bar, 1.5, 1.5)
+            if pct > 0.0:
+                p.setBrush(color)
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                         max(2.0, bar.width() * pct / 100.0), 3.0), 1.5, 1.5)
+            self._text(p, QRectF(row.right() - 42.0, row.top(), 42.0, 26.0),
+                       f"{pct:.0f}%", self._f(11, 500),
+                       theme.RED if pct >= 90.0 else theme.TEXT,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def _paint_bluetooth_rows(self, p: QPainter, rect: QRectF, items: list[dict],
                               origin: QPointF, mouse: QPointF) -> None:

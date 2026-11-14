@@ -13,6 +13,7 @@ from .bluetooth import BluetoothProvider
 from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
 from .media import MediaProvider
+from .opencode_usage import OpenCodeUsageProvider
 from .steam import SteamProvider
 
 
@@ -28,6 +29,7 @@ class Hub(QObject):
         self.media: dict | None = None
         self.downloads: list[dict] = []
         self.agents: list[dict] = []
+        self.opencode_usage: dict | None = None
         self.shelf = FileShelf(int(cfg.get("max_files", 20)))
         self.files = self.shelf.items()
         self.shelf.changed.connect(self._on_shelf)
@@ -54,6 +56,7 @@ class Hub(QObject):
         self.agents_provider: ActivitiesProvider | None = None
         self.external_provider: ExternalAgentsProvider | None = None
         self.bluetooth_provider: BluetoothProvider | None = None
+        self.opencode_provider: OpenCodeUsageProvider | None = None
 
         if demo:
             self._load_demo()
@@ -91,6 +94,11 @@ class Hub(QObject):
             self.bluetooth_provider = BluetoothProvider(cfg)
             self.bluetooth_provider.updated.connect(self._on_bluetooth)
             self._providers.append(self.bluetooth_provider)
+
+        if cfg.get("show_opencode", True):
+            self.opencode_provider = OpenCodeUsageProvider(cfg)
+            self.opencode_provider.updated.connect(self._on_opencode)
+            self._providers.append(self.opencode_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -183,6 +191,13 @@ class Hub(QObject):
                 self.notify.emit({"kind": "bluetooth", "title": title,
                                   "subtitle": subtitle, "accent": theme.ACCENT})
             self._bt_connected = connected_ids
+        self.changed.emit()
+
+    def _on_opencode(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else None
+        if data == self.opencode_usage:
+            return
+        self.opencode_usage = data
         self.changed.emit()
 
     def _on_shelf(self) -> None:
