@@ -5,19 +5,20 @@ from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import (QColor, QFontMetrics, QGuiApplication, QLinearGradient, QPainter,
-                           QPen, QRadialGradient)
+                           QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from .. import icons, theme
 
-SIZE = 480
-CENTER = 240.0
-DISC_R = 220.0
-RING_R = 145.0
-HUB_R = 62.0
-CHIP_W = 70.0
-CHIP_H = 30.0
-TAB_Y = 408.0
+SIZE = 340
+CENTER = 170.0
+DISC_R = 138.0
+HUB_R = 44.0
+R_IN = HUB_R + 4.0
+R_OUT = DISC_R - 6.0
+R_MID = (R_IN + R_OUT) / 2.0
+TAB_Y = 314.0
+TAB_H = 22.0
 
 
 class ConvertWheel(QWidget):
@@ -46,10 +47,9 @@ class ConvertWheel(QWidget):
             if available:
                 self._categories.append((title, available))
         self._active = 0
-        self._hover_chip = -1
+        self._hover_index = -1
         self._hover_tab = -1
         self._hover_close = False
-        self._chip_rects: list[QRectF] = []
         self._tab_rects: list[QRectF] = []
         self._close_rect = QRectF()
         self._closed_emitted = False
@@ -73,6 +73,7 @@ class ConvertWheel(QWidget):
         self.setWindowOpacity(0.0)
         self.show()
         self.raise_()
+        self.activateWindow()
         self.setFocus()
         self._fade.stop()
         self._fade.setStartValue(0.0)
@@ -85,29 +86,37 @@ class ConvertWheel(QWidget):
         return self._categories[self._active][1]
 
     def _build_geometry(self) -> None:
-        items = self._items()
-        count = len(items)
-        self._chip_rects = []
-        for index in range(count):
-            angle = math.radians(-90.0 + (360.0 / count) * index)
-            cx = CENTER + math.cos(angle) * RING_R
-            cy = CENTER + math.sin(angle) * RING_R
-            self._chip_rects.append(
-                QRectF(cx - CHIP_W / 2.0, cy - CHIP_H / 2.0, CHIP_W, CHIP_H)
-            )
-
         self._tab_rects = []
         if len(self._categories) > 1:
-            font = self._f(10, 500)
+            font = self._f(9, 500)
             metrics = self._fm(font)
-            widths = [metrics.horizontalAdvance(title) + 24 for title, _ in self._categories]
-            total = sum(widths) + 8 * (len(widths) - 1)
+            widths = [metrics.horizontalAdvance(title) + 20 for title, _ in self._categories]
+            total = sum(widths) + 6 * (len(widths) - 1)
             x = CENTER - total / 2.0
             for width in widths:
-                self._tab_rects.append(QRectF(x, TAB_Y, width, 24.0))
-                x += width + 8.0
+                self._tab_rects.append(QRectF(x, TAB_Y, width, TAB_H))
+                x += width + 6.0
+        self._close_rect = QRectF(CENTER + 20.0, CENTER - 36.0, 17.0, 17.0)
 
-        self._close_rect = QRectF(CENTER + 28.0, CENTER - 50.0, 22.0, 22.0)
+    def _slice_path(self, index: int, count: int) -> QPainterPath:
+        step = 360.0 / max(1, count)
+        start = 90.0 - index * step
+        span = -step
+        outer = QRectF(CENTER - R_OUT, CENTER - R_OUT, R_OUT * 2.0, R_OUT * 2.0)
+        inner = QRectF(CENTER - R_IN, CENTER - R_IN, R_IN * 2.0, R_IN * 2.0)
+        path = QPainterPath()
+        path.arcMoveTo(outer, start)
+        path.arcTo(outer, start, span)
+        path.arcTo(inner, start + span, -span)
+        path.closeSubpath()
+        return path
+
+    def _index_at(self, dx: float, dy: float) -> int:
+        count = len(self._items())
+        if count <= 0:
+            return -1
+        angle = (math.degrees(math.atan2(dy, dx)) + 90.0) % 360.0
+        return int(angle / (360.0 / count)) % count
 
     # ------------------------------------------------------------------ paint
     def paintEvent(self, event) -> None:
@@ -120,9 +129,9 @@ class ConvertWheel(QWidget):
         center = QPointF(CENTER, CENTER)
 
         p.setPen(Qt.PenStyle.NoPen)
-        for i in range(18, 0, -1):
-            grow = i * 1.2
-            alpha = int(22.0 * (1.0 - i / 18.0) ** 2.2)
+        for i in range(16, 0, -1):
+            grow = i * 1.1
+            alpha = int(20.0 * (1.0 - i / 16.0) ** 2.2)
             if alpha <= 0:
                 continue
             p.setBrush(QColor(0, 0, 0, alpha))
@@ -136,9 +145,27 @@ class ConvertWheel(QWidget):
         p.setPen(QPen(theme.BORDER, 1.0))
         p.drawEllipse(center, DISC_R - 0.5, DISC_R - 0.5)
 
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 8), 1.0))
-        p.drawEllipse(center, RING_R, RING_R)
+        items = self._items()
+        count = len(items)
+        for index in range(count):
+            path = self._slice_path(index, count)
+            hover = index == self._hover_index
+            if hover:
+                p.setBrush(theme.alpha(theme.ACCENT, 34))
+                p.setPen(QPen(theme.alpha(theme.ACCENT, 150), 1.0))
+            else:
+                p.setBrush(QColor(255, 255, 255, 6))
+                p.setPen(QPen(QColor(255, 255, 255, 14), 1.0))
+            p.drawPath(path)
+
+            step = 360.0 / max(1, count)
+            mid = math.radians(90.0 - (index + 0.5) * step)
+            cx = CENTER + math.cos(mid) * R_MID
+            cy = CENTER - math.sin(mid) * R_MID
+            rect = QRectF(cx - 34.0, cy - 9.0, 68.0, 18.0)
+            self._text(p, rect, items[index].get("ext", "").upper(),
+                       self._f(11, 600), theme.TEXT if hover else theme.TEXT2,
+                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
         hub = QRectF(CENTER - HUB_R, CENTER - HUB_R, HUB_R * 2.0, HUB_R * 2.0)
         hub_grad = QLinearGradient(hub.topLeft(), hub.bottomLeft())
@@ -148,16 +175,16 @@ class ConvertWheel(QWidget):
         p.setPen(QPen(theme.BORDER, 1.0))
         p.drawEllipse(hub)
 
-        self._text(p, QRectF(hub.left(), CENTER - 26.0, hub.width(), 22.0),
-                   self._source_ext, self._f(15, 600), theme.TEXT,
+        self._text(p, QRectF(hub.left(), CENTER - 22.0, hub.width(), 20.0),
+                   self._source_ext, self._f(13, 600), theme.TEXT,
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
         subtitle = "scegli formato" if self._categories else "nessun formato"
-        self._text(p, QRectF(hub.left() + 8.0, CENTER + 6.0, hub.width() - 16.0, 16.0),
-                   subtitle, self._f(10, 500), theme.TEXT3,
+        self._text(p, QRectF(hub.left() + 4.0, CENTER + 3.0, hub.width() - 8.0, 14.0),
+                   subtitle, self._f(9, 500), theme.TEXT3,
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
         close_color = theme.TEXT if self._hover_close else theme.TEXT3
-        icons.close(p, self._close_rect.adjusted(5, 5, -5, -5), close_color, 1.3)
+        icons.close(p, self._close_rect.adjusted(4, 4, -4, -4), close_color, 1.2)
 
         for index, (title, _items) in enumerate(self._categories):
             if index >= len(self._tab_rects):
@@ -165,54 +192,42 @@ class ConvertWheel(QWidget):
             rect = self._tab_rects[index]
             active = index == self._active
             hover = index == self._hover_tab
+            p.setBrush(QColor(16, 16, 19, 240))
+            p.setPen(QPen(theme.BORDER, 1.0))
+            p.drawRoundedRect(rect, 11.0, 11.0)
             if active:
                 p.setBrush(theme.alpha(theme.ACCENT, 34))
                 p.setPen(QPen(theme.alpha(theme.ACCENT, 120), 1.0))
+                p.drawRoundedRect(rect, 11.0, 11.0)
                 color = theme.ACCENT
             else:
-                p.setBrush(QColor(255, 255, 255, 9))
-                p.setPen(QPen(theme.BORDER, 1.0))
                 color = theme.TEXT2 if hover else theme.TEXT3
-            p.drawRoundedRect(rect, 12.0, 12.0)
-            self._text(p, rect, title, self._f(10, 500), color,
-                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
-
-        items = self._items()
-        for index, item in enumerate(items):
-            if index >= len(self._chip_rects):
-                break
-            rect = self._chip_rects[index]
-            hover = index == self._hover_chip
-            if hover:
-                p.setBrush(theme.alpha(theme.ACCENT, 34))
-                p.setPen(QPen(theme.alpha(theme.ACCENT, 150), 1.0))
-                color = theme.TEXT
-            else:
-                p.setBrush(QColor(255, 255, 255, 9))
-                p.setPen(QPen(theme.BORDER, 1.0))
-                color = theme.TEXT2
-            p.drawRoundedRect(rect, 8.0, 8.0)
-            self._text(p, rect, item.get("ext", "").upper(), self._f(10, 600), color,
+            self._text(p, rect, title, self._f(9, 500), color,
                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
         p.end()
 
     # ---------------------------------------------------------------- events
     def mouseMoveEvent(self, event) -> None:
         pos = event.position()
-        chip = next((i for i, r in enumerate(self._chip_rects) if r.contains(pos)), -1)
+        dx = pos.x() - CENTER
+        dy = pos.y() - CENTER
+        radius = math.hypot(dx, dy)
+        index = -1
+        if R_IN <= radius <= R_OUT:
+            index = self._index_at(dx, dy)
         tab = next((i for i, r in enumerate(self._tab_rects) if r.contains(pos)), -1)
         close = self._close_rect.contains(pos)
-        if (chip, tab, close) != (self._hover_chip, self._hover_tab, self._hover_close):
-            self._hover_chip = chip
+        if (index, tab, close) != (self._hover_index, self._hover_tab, self._hover_close):
+            self._hover_index = index
             self._hover_tab = tab
             self._hover_close = close
             self.update()
-        pointer = chip >= 0 or tab >= 0 or close
+        pointer = index >= 0 or tab >= 0 or close or radius <= HUB_R
         self.setCursor(Qt.CursorShape.PointingHandCursor if pointer else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:
-        self._hover_chip = -1
+        self._hover_index = -1
         self._hover_tab = -1
         self._hover_close = False
         self.update()
@@ -229,19 +244,24 @@ class ConvertWheel(QWidget):
             if rect.contains(pos):
                 self._active = index
                 self._hover_tab = index
+                self._hover_index = -1
                 self._build_geometry()
                 self.update()
                 return
-        for index, rect in enumerate(self._chip_rects):
-            if rect.contains(pos):
-                items = self._items()
-                if index < len(items):
-                    self.selected.emit(items[index]["ext"])
-                    self.close()
-                return
         dx = pos.x() - CENTER
         dy = pos.y() - CENTER
-        if dx * dx + dy * dy > DISC_R * DISC_R:
+        radius = math.hypot(dx, dy)
+        if radius <= HUB_R:
+            self.close()
+            return
+        if R_IN <= radius <= R_OUT:
+            items = self._items()
+            index = self._index_at(dx, dy)
+            if 0 <= index < len(items):
+                self.selected.emit(items[index]["ext"])
+                self.close()
+            return
+        if radius > DISC_R:
             self.close()
 
     def wheelEvent(self, event) -> None:
@@ -250,7 +270,7 @@ class ConvertWheel(QWidget):
             if delta:
                 step = 1 if delta < 0 else -1
                 self._active = (self._active + step) % len(self._categories)
-                self._hover_chip = -1
+                self._hover_index = -1
                 self._build_geometry()
                 self.update()
                 event.accept()
