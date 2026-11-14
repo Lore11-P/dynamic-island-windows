@@ -1567,7 +1567,8 @@ class Island(QWidget):
             event.ignore()
             return
         if self._drop_paths(event):
-            event.acceptProposedAction()
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
             self._dropping = True
             self._last_touch = time.monotonic()
             self.update()
@@ -1579,7 +1580,8 @@ class Island(QWidget):
             event.ignore()
             return
         if self._drop_paths(event):
-            event.acceptProposedAction()
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
@@ -1596,7 +1598,8 @@ class Island(QWidget):
         if not paths:
             event.ignore()
             return
-        event.acceptProposedAction()
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
         self.hub.shelf.add_dropped(paths)
         self._last_touch = time.monotonic()
         self._peek_until = 0.0
