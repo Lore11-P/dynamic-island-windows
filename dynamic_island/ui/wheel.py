@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import (QColor, QFontMetrics, QGuiApplication, QLinearGradient, QPainter,
                            QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
@@ -55,6 +55,9 @@ class ConvertWheel(QWidget):
         self._closed_emitted = False
         self._fonts = {}
         self._metrics = {}
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(160)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._build_geometry()
 
     # ------------------------------------------------------------------ setup
@@ -67,9 +70,14 @@ class ConvertWheel(QWidget):
             x = max(geo.left() + 8, min(x, geo.right() - self.width() - 8))
             y = max(geo.top() + 8, min(y, geo.bottom() - self.height() - 8))
             self.move(x, y)
+        self.setWindowOpacity(0.0)
         self.show()
         self.raise_()
         self.setFocus()
+        self._fade.stop()
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.start()
 
     def _items(self) -> list[dict]:
         if not self._categories:

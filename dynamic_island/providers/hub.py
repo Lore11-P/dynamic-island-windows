@@ -279,18 +279,26 @@ class Hub(QObject):
             for it in self._dl_items:
                 speed = float(it.get("speed") or 0)
                 size = float(it.get("bytes") or 0)
-                subtitle = "Download \u00b7 " + theme.format_bytes(size)
+                total = float(it.get("total") or 0)
+                progress = it.get("progress")
+                parts = ["Download"]
+                if progress is not None:
+                    parts.append(f"{float(progress) * 100:.0f}%")
+                if total > 0:
+                    parts.append(f"{theme.format_bytes(size)} / {theme.format_bytes(total)}")
+                else:
+                    parts.append(theme.format_bytes(size))
                 if speed > 0:
-                    subtitle += " \u00b7 " + theme.format_speed(speed)
+                    parts.append(theme.format_speed(speed))
                 downloads.append({
                     "id": it.get("id"),
                     "kind": "download",
                     "name": it.get("name") or "Download",
-                    "subtitle": subtitle,
-                    "progress": None,
+                    "subtitle": " \u00b7 ".join(parts),
+                    "progress": progress,
                     "speed": speed,
                     "downloaded": size,
-                    "total": 0.0,
+                    "total": total,
                     "path": it.get("path"),
                     "accent": theme.ACCENT_DOWNLOAD,
                 })

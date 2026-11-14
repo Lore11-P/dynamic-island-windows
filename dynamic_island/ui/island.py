@@ -68,12 +68,12 @@ class Island(QWidget):
         self._row_hits: list[tuple[QRectF, str]] = []
         self._mouse = QPointF(-1000, -1000)
 
-        self.sw = Spring(120.0, 240.0, 26.0)
-        self.sh = Spring(36.0, 240.0, 25.0)
-        self.sr = Spring(18.0, 240.0, 26.0)
-        self.sc = Spring(0.0, 240.0, 26.0)
-        self.expand = Ease(0.0, 15.0)
-        self.fade = Ease(1.0, 18.0)
+        self.sw = Spring(120.0, 200.0, 28.0)
+        self.sh = Spring(36.0, 200.0, 28.0)
+        self.sr = Spring(18.0, 200.0, 28.0)
+        self.sc = Spring(0.0, 200.0, 28.0)
+        self.expand = Ease(0.0, 12.0)
+        self.fade = Ease(1.0, 16.0)
 
         self._mode = "idle"
         self._prev_mode: str | None = None
@@ -96,8 +96,8 @@ class Island(QWidget):
         self._peek_until = 0.0
 
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade.setDuration(180)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.setDuration(220)
+        self._fade.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._fade.finished.connect(self._on_fade_finished)
         self._fade_target = ""
 
@@ -124,7 +124,8 @@ class Island(QWidget):
 
         self._last_tick = time.monotonic()
         self._timer = QTimer(self)
-        self._timer.setInterval(16)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(8)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
@@ -680,8 +681,13 @@ class Island(QWidget):
         if not n:
             return
         elapsed = time.monotonic() - self._notif_start
-        fade_in = min(1.0, elapsed / 0.16) if elapsed >= 0 else 0.0
-        fade_out = max(0.0, min(1.0, (self._notif_dur - elapsed) / 0.25))
+
+        def smooth(x: float) -> float:
+            x = max(0.0, min(1.0, x))
+            return x * x * (3.0 - 2.0 * x)
+
+        fade_in = smooth(elapsed / 0.2) if elapsed >= 0 else 0.0
+        fade_out = smooth((self._notif_dur - elapsed) / 0.3)
         p.save()
         p.setOpacity(max(0.0, min(fade_in, fade_out)))
         accent = n.get("accent") or theme.ACCENT

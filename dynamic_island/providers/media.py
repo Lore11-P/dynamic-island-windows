@@ -28,6 +28,10 @@ class MediaProvider(QObject):
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._state = {"active": None, "sessions": [], "at": time.monotonic()}
+        self._clock_id = None
+        self._clock_pos = 0.0
+        self._clock_at = time.monotonic()
+        self._clock_rate = 0.0
         self._log = lambda *a: None
 
     def set_logger(self, fn) -> None:
@@ -71,10 +75,8 @@ class MediaProvider(QObject):
         active = self._state.get("active")
         if not active:
             return 0.0
-        pos = float(active.get("positionSec") or 0.0)
+        pos = self._clock_pos + (time.monotonic() - self._clock_at) * self._clock_rate
         dur = float(active.get("durationSec") or 0.0)
-        if active.get("status") == "Playing":
-            pos += time.monotonic() - float(self._state.get("at") or time.monotonic())
         if dur > 0:
             pos = min(pos, dur)
         return max(0.0, pos)
@@ -164,4 +166,32 @@ class MediaProvider(QObject):
             status = active.get("status") or "Closed"
             if status == "Closed" and not has_info(active):
                 active = None
+        self._update_clock(active)
         return {"active": active, "sessions": sessions, "at": time.monotonic()}
+
+    def _update_clock(self, active) -> None:
+        now = time.monotonic()
+        if not active:
+            self._clock_id = None
+            self._clock_pos = 0.0
+            self._clock_at = now
+            self._clock_rate = 0.0
+            return
+        key = (active.get("id"), active.get("title"))
+        reported = float(active.get("positionSec") or 0.0)
+        playing = active.get("status") == "Playing"
+        rate = 1.0 if playing else 0.0
+        if key != self._clock_id:
+            self._clock_id = key
+            self._clock_pos = reported
+            self._clock_at = now
+            self._clock_rate = rate
+            return
+        predicted = self._clock_pos + (now - self._clock_at) * self._clock_rate
+        error = reported - predicted
+        if abs(error) > 2.5:
+            self._clock_pos = reported
+        else:
+            self._clock_pos = predicted + error * 0.35
+        self._clock_at = now
+        self._clock_rate = rate
