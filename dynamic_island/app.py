@@ -131,6 +131,12 @@ def main() -> None:
     state = {"intent": True, "fs_hidden": False}
 
     def show_island() -> None:
+        if island._focus_mode:
+            tray.showMessage(
+                "Concentrazione attiva",
+                "L'isola resta nascosta. Disattivala dal menu della tray.",
+            )
+            return
         state["intent"] = True
         state["fs_hidden"] = False
         island.move_to(island.screen())
@@ -158,10 +164,11 @@ def main() -> None:
             if data == b"show":
                 show_island()
             elif data == b"expand":
-                show_island()
-                island._expanded = True
-                island._pinned = True
-                island.update()
+                if not island._focus_mode:
+                    show_island()
+                    island._expanded = True
+                    island._pinned = True
+                    island.update()
             elif data == b"collapse":
                 island._expanded = False
                 island._pinned = False
@@ -179,7 +186,10 @@ def main() -> None:
     server.newConnection.connect(handle_connection)
 
     island.move_to()
-    island.reveal()
+    if cfg.get("focus_mode"):
+        island.set_focus_mode(True)
+    else:
+        island.reveal()
 
     tray = QSystemTrayIcon(_tray_icon(), app)
     tray.setToolTip(config.APP_NAME + " \u00b7 cursore in alto al centro per mostrarla")
@@ -189,6 +199,8 @@ def main() -> None:
     act_toggle.triggered.connect(toggle_island)
 
     def toggle_expand() -> None:
+        if island._focus_mode:
+            return
         island._expanded = not island._expanded
         island._pinned = island._expanded
         island.update()
@@ -198,12 +210,20 @@ def main() -> None:
 
     act_focus = menu.addAction("Modalit\u00e0 concentrazione")
     act_focus.setCheckable(True)
+    act_focus.setChecked(bool(cfg.get("focus_mode", False)))
     act_focus.toggled.connect(island.set_focus_mode)
 
     def sync_focus(value: bool) -> None:
         act_focus.blockSignals(True)
         act_focus.setChecked(bool(value))
         act_focus.blockSignals(False)
+        cfg["focus_mode"] = bool(value)
+        config.save_config(cfg)
+        if value:
+            tray.showMessage(
+                "Concentrazione attiva",
+                "L'isola resta nascosta. Riattivala da menu \u2192 Modalit\u00e0 concentrazione.",
+            )
 
     island.focus_changed.connect(sync_focus)
 

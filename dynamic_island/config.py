@@ -38,6 +38,7 @@ DEFAULT_CONFIG = {
     "max_files": 20,
     "auto_hide_ms": 60000,
     "autostart": True,
+    "focus_mode": False,
     "hotzone_px": 10,
     "hotzone_half_width": 300,
     "peek_ms": 3000,

@@ -1770,14 +1770,15 @@ class Island(QWidget):
         self._user_hidden = False
         self.setWindowOpacity(1.0)
         if value:
-            self.show()
-            self.raise_()
+            self.hide()
         else:
             self.reveal()
         self.update()
         self.focus_changed.emit(value)
 
     def reveal(self) -> None:
+        if self._focus_mode:
+            return
         self._user_hidden = False
         self._hidden_auto = False
         self._auto_hiding = False

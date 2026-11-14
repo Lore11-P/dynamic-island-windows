@@ -19,8 +19,9 @@ agenti di coding, file e stato del sistema.
   apertura, rimozione e trascinamento fuori verso Explorer.
 - **Conversione file** — ruota radiale per scegliere il formato: immagini, documenti
   (LibreOffice), audio/video (FFmpeg), ebook, modelli 3D e RAW.
-- **Modalità concentrazione** — isola ridotta al minimo, con notifica persistente
-  per uscire.
+- **Modalità concentrazione** — l'isola sparisce del tutto (niente hover, niente
+  notifiche) e si riattiva solo dal menu della tray; resta attiva anche dopo un
+  riavvio.
 - **Limiti OpenCode** — consumo della quota OpenCode Go (5 ore, settimana, mese) e
   budget del workspace Console.
 - **Sistema** — uso di CPU, GPU e RAM, con temperatura GPU e (opzionale) CPU.
@@ -128,6 +129,7 @@ primo avvio e modificato dal menu della tray; si può anche modificare a mano.
 | `top_offset` | `10` | Distanza dal bordo superiore |
 | `hide_fullscreen` | `true` | Nasconde l'isola a schermo intero |
 | `auto_hide_ms` | `60000` | Auto-hide dopo N ms (`0` = mai) |
+| `focus_mode` | `false` | Isola nascosta finché non la riattivi dal menu |
 | `hover_expand_ms` | `160` | Ritardo prima delle icone in hover |
 | `hover_collapse_ms` | `480` | Ritardo prima di richiudere |
 | `hotzone_px` | `10` | Altezza della zona attiva in alto |
