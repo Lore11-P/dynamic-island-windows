@@ -21,7 +21,7 @@ from .art import ArtCache
 from .wheel import ConvertWheel
 
 WINDOW_W = 480
-WINDOW_H = 660
+WINDOW_H = 900
 TOP = 10
 GAP = 8
 MAX_W = 424
@@ -335,6 +335,15 @@ class Island(QWidget):
                 y += 24
                 blocks.append(("oc_rows", QRectF(pad, y, MAX_W - 2 * pad, len(oc_rows) * 26), oc_rows))
                 y += len(oc_rows) * 26
+        sysinfo = self.hub.system
+        if sysinfo:
+            if blocks:
+                y += 12
+            blocks.append(("sys_header", QRectF(pad, y, MAX_W - 2 * pad, 24),
+                           sysinfo.get("cpu_name") or ""))
+            y += 24
+            blocks.append(("sys_cells", QRectF(pad, y, MAX_W - 2 * pad, 44), sysinfo))
+            y += 44
         bt = self.hub.bluetooth
         if bt:
             if blocks:
@@ -807,6 +816,10 @@ class Island(QWidget):
                 self._paint_header_value(p, block[1], "OpenCode", block[2])
             elif kind == "oc_rows":
                 self._paint_opencode_rows(p, block[1], block[2])
+            elif kind == "sys_header":
+                self._paint_header_value(p, block[1], "Sistema", block[2])
+            elif kind == "sys_cells":
+                self._paint_system_cells(p, block[1], block[2])
             elif kind == "bt_header":
                 self._paint_header_value(p, block[1], "Bluetooth", block[2])
             elif kind == "bt_rows":
@@ -1019,6 +1032,46 @@ class Island(QWidget):
                        f"{pct:.0f}%", self._f(11, 500),
                        theme.RED if pct >= 90.0 else theme.TEXT,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_system_cells(self, p: QPainter, rect: QRectF, info: dict) -> None:
+        gap = 10.0
+        cell_w = max(40.0, (rect.width() - 2.0 * gap) / 3.0)
+        used = int(info.get("ram_used") or 0)
+        total = int(info.get("ram_total") or 0)
+        ram_value = f"{float(info.get('ram') or 0):.0f}%"
+        if total > 0:
+            ram_value += f" \u00b7 {used / float(2 ** 30):.1f}/{total / float(2 ** 30):.0f} GB"
+        gpu = info.get("gpu")
+        cells = [
+            ("CPU", float(info.get("cpu") or 0.0), info.get("cpu_temp"), None),
+            ("GPU", float(gpu) if gpu is not None else None, info.get("gpu_temp"), None),
+            ("RAM", float(info.get("ram") or 0.0), None, ram_value),
+        ]
+        for index, (label, pct, temp, override) in enumerate(cells):
+            x = rect.left() + index * (cell_w + gap)
+            self._text(p, QRectF(x, rect.top(), cell_w, 12.0), label,
+                       self._f(10, 500), theme.TEXT3)
+            value_pct = 0.0 if pct is None else max(0.0, min(100.0, float(pct)))
+            hot = value_pct >= 90.0 or (temp is not None and float(temp) >= 90.0)
+            if pct is None:
+                value = "\u2014"
+            elif override is not None:
+                value = override
+            else:
+                value = f"{value_pct:.0f}%"
+                if temp is not None:
+                    value += f" \u00b7 {float(temp):.0f}\u00b0"
+            self._text(p, QRectF(x, rect.top() + 12.0, cell_w, 18.0), value,
+                       self._f(11, 600), theme.RED if hot else theme.TEXT, elide=True)
+            bar = QRectF(x, rect.bottom() - 5.0, cell_w, 3.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.TRACK)
+            p.drawRoundedRect(bar, 1.5, 1.5)
+            if value_pct > 0.0:
+                p.setBrush(theme.RED if hot else theme.ACCENT)
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                         max(2.0, bar.width() * value_pct / 100.0), 3.0),
+                                  1.5, 1.5)
 
     def _paint_bluetooth_rows(self, p: QPainter, rect: QRectF, items: list[dict],
                               origin: QPointF, mouse: QPointF) -> None:

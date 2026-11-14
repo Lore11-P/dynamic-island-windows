@@ -15,6 +15,7 @@ from .external_agents import ExternalAgentsProvider
 from .media import MediaProvider
 from .opencode_usage import OpenCodeUsageProvider
 from .steam import SteamProvider
+from .system import SystemProvider
 
 
 class Hub(QObject):
@@ -30,6 +31,7 @@ class Hub(QObject):
         self.downloads: list[dict] = []
         self.agents: list[dict] = []
         self.opencode_usage: dict | None = None
+        self.system: dict | None = None
         self.shelf = FileShelf(int(cfg.get("max_files", 20)))
         self.files = self.shelf.items()
         self.shelf.changed.connect(self._on_shelf)
@@ -57,6 +59,7 @@ class Hub(QObject):
         self.external_provider: ExternalAgentsProvider | None = None
         self.bluetooth_provider: BluetoothProvider | None = None
         self.opencode_provider: OpenCodeUsageProvider | None = None
+        self.system_provider: SystemProvider | None = None
 
         if demo:
             self._load_demo()
@@ -99,6 +102,11 @@ class Hub(QObject):
             self.opencode_provider = OpenCodeUsageProvider(cfg)
             self.opencode_provider.updated.connect(self._on_opencode)
             self._providers.append(self.opencode_provider)
+
+        if cfg.get("show_system", True):
+            self.system_provider = SystemProvider(cfg)
+            self.system_provider.updated.connect(self._on_system)
+            self._providers.append(self.system_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -198,6 +206,13 @@ class Hub(QObject):
         if data == self.opencode_usage:
             return
         self.opencode_usage = data
+        self.changed.emit()
+
+    def _on_system(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else None
+        if data == self.system:
+            return
+        self.system = data
         self.changed.emit()
 
     def _on_shelf(self) -> None:

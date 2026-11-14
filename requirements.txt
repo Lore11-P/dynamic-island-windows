@@ -4,6 +4,7 @@ pillow-heif>=1.0
 pypdf>=5
 pypdfium2>=4
 pypandoc_binary>=1.15
+psutil>=7
 reportlab>=4
 svglib>=1.5
 trimesh>=4

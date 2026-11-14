@@ -198,16 +198,34 @@ class FileShelf(QObject):
         except Exception:
             return
         before = len(self._files)
+        removed = [f for f in self._files if os.path.normcase(f["path"]) == key]
         self._files = [f for f in self._files if os.path.normcase(f["path"]) != key]
         if len(self._files) != before:
+            for item in removed:
+                self._delete_temp(item["path"])
             self.save()
             self.changed.emit()
 
     def clear(self) -> None:
         if self._files:
+            for item in self._files:
+                self._delete_temp(item["path"])
             self._files = []
             self.save()
             self.changed.emit()
+
+    @staticmethod
+    def _delete_temp(path: str) -> None:
+        try:
+            target = Path(path)
+            if not target.is_relative_to(SHELF_TMP):
+                return
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink()
+        except (OSError, AttributeError, ValueError):
+            pass
 
     def cleanup_temp(self) -> None:
         """Delete the temporary copies (called when Windows shuts down)."""

@@ -288,6 +288,26 @@ def main() -> None:
     act_ext = menu.addAction("Estensione Chrome\u2026")
     act_ext.triggered.connect(open_extension_help)
 
+    def enable_cpu_temp() -> None:
+        script = Path(__file__).resolve().parent.parent / "scripts" / "setup_cpu_temp.ps1"
+        if not script.exists():
+            tray.showMessage("Temperatura CPU", "Script di configurazione non trovato.")
+            return
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", "powershell.exe",
+            f'-NoProfile -ExecutionPolicy Bypass -File "{script}"', None, 1,
+        )
+        if result <= 32:
+            tray.showMessage("Temperatura CPU", "Configurazione annullata.")
+        else:
+            tray.showMessage(
+                "Temperatura CPU",
+                "Conferma il prompt di Windows: tra qualche secondo compare la temperatura.",
+            )
+
+    act_cpu = menu.addAction("Temperatura CPU\u2026")
+    act_cpu.triggered.connect(enable_cpu_temp)
+
     menu.addSeparator()
     act_quit = menu.addAction("Esci")
     act_quit.triggered.connect(app.quit)
