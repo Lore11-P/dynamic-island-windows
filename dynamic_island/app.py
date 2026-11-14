@@ -153,6 +153,9 @@ def main() -> None:
                 island.update()
             elif data == b"focus":
                 island.set_focus_mode(not island._focus_mode)
+            elif data == b"wheel":
+                if island.hub.files:
+                    island._open_convert_wheel(island.hub.files[0]["path"])
             else:
                 toggle_island()
             conn.disconnectFromServer()

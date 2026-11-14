@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 from .. import config, icons, theme
 from ..spring import Ease, Spring
 from .art import ArtCache
+from .wheel import ConvertWheel
 
 WINDOW_W = 480
 WINDOW_H = 660
@@ -81,6 +82,7 @@ class Island(QWidget):
         self._hover = False
         self._dropping = False
         self._focus_mode = False
+        self._convert_wheel: ConvertWheel | None = None
         self._file_drag: dict | None = None
         self._drag_out = False
         self._notification: dict | None = None
@@ -220,7 +222,7 @@ class Island(QWidget):
         auto_ms = int(self.cfg.get("auto_hide_ms", 0) or 0)
         if (auto_ms > 0 and self.isVisible() and not self._hidden_auto
                 and not self._auto_hiding and self._notification is None
-                and not self._focus_mode
+                and not self._focus_mode and self._convert_wheel is None
                 and not (self._hover or self._dropping or self._drag_out)
                 and (now - self._last_touch) * 1000.0 > auto_ms):
             self._fade_out()
@@ -666,11 +668,11 @@ class Island(QWidget):
         self._auto_hiding = False
         self._peek_until = 0.0
         self._last_touch = time.monotonic()
-        if not self.isVisible():
-            self._fade.stop()
-            self.show()
-            self.raise_()
-            self.setWindowOpacity(1.0)
+        self._fade.stop()
+        self._fade_target = ""
+        self.setWindowOpacity(1.0)
+        self.show()
+        self.raise_()
         self.update()
 
     def _paint_notification(self, p: QPainter, rect: QRectF) -> None:
@@ -1218,6 +1220,13 @@ class Island(QWidget):
         self._expanded = False
         self.update()
 
+    def hideEvent(self, event) -> None:
+        if self._convert_wheel is not None:
+            wheel = self._convert_wheel
+            self._convert_wheel = None
+            wheel.close()
+        super().hideEvent(event)
+
     def enterEvent(self, event) -> None:
         self._cancel_auto_hide()
         self._hover = True
@@ -1396,7 +1405,7 @@ class Island(QWidget):
             self.hub.shelf.remove(action[12:])
             return
         if action.startswith("convert:"):
-            self._open_convert_menu(action[8:])
+            self._open_convert_wheel(action[8:])
             return
         if action == "settings:bluetooth":
             try:
@@ -1430,46 +1439,28 @@ class Island(QWidget):
             self._pinned = True
             self.update()
 
-    def _open_convert_menu(self, path: str) -> None:
-        try:
-            if self.hub.conversions.get(path):
-                return
-            groups = self.hub.conversion_groups(path)
-            if not groups:
-                return
-            menu = QMenu(self)
-            menu.setToolTipsVisible(True)
-            style = (
-                "QMenu { background: #141416; color: #ededed;"
-                " border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;"
-                " padding: 6px; font-family: 'Segoe UI'; font-size: 12px; }"
-                "QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; }"
-                "QMenu::item:selected { background: rgba(255,255,255,0.08); }"
-                "QMenu::item:disabled { color: #6f6f76; }"
-                "QMenu::separator { height: 1px; background: rgba(255,255,255,0.06);"
-                " margin: 4px 8px; }"
-            )
-            menu.setStyleSheet(style)
-            for title, items in groups:
-                sub = menu.addMenu(title)
-                sub.setStyleSheet(style)
-                for item in items:
-                    label = f"{item['label']} (.{item['ext']})"
-                    if item["available"]:
-                        action = sub.addAction(label)
-                        action.triggered.connect(
-                            lambda checked=False, ext=item["ext"], src=path:
-                            self.hub.convert_file(src, ext)
-                        )
-                    else:
-                        action = sub.addAction(
-                            f"{label}  \u00b7  {item.get('reason') or 'non disponibile'}"
-                        )
-                        action.setEnabled(False)
-            self._inside_press = False
-            menu.exec(QCursor.pos())
-        finally:
-            self._inside_press = False
+    def _open_convert_wheel(self, path: str) -> None:
+        if self.hub.conversions.get(path):
+            return
+        groups = self.hub.conversion_groups(path)
+        if not groups:
+            return
+        self._cancel_auto_hide()
+        if self._convert_wheel is not None:
+            self._convert_wheel.close()
+            self._convert_wheel = None
+        wheel = ConvertWheel(path, groups, self)
+        wheel.selected.connect(
+            lambda ext, src=path: self.hub.convert_file(src, ext)
+        )
+        wheel.closed.connect(self._on_wheel_closed)
+        self._convert_wheel = wheel
+        wheel.show_at(QCursor.pos())
+
+    def _on_wheel_closed(self) -> None:
+        self._convert_wheel = None
+        self._last_touch = time.monotonic()
+        self.update()
 
     @staticmethod
     def _open_path(path: str, select: bool) -> None:
@@ -1550,6 +1541,10 @@ class Island(QWidget):
         value = bool(value)
         if value == self._focus_mode:
             return
+        if self._convert_wheel is not None:
+            wheel = self._convert_wheel
+            self._convert_wheel = None
+            wheel.close()
         self._focus_mode = value
         self._last_touch = time.monotonic()
         self._hover = False
@@ -1683,7 +1678,7 @@ class Island(QWidget):
             return
         if (not self.isVisible() or self._user_hidden or self._inside_press
                 or self._dialog_open or self._dropping or self._drag_out
-                or self._focus_mode):
+                or self._focus_mode or self._convert_wheel is not None):
             return
         pos = QCursor.pos()
         try:
@@ -1708,7 +1703,7 @@ class Island(QWidget):
 
     def _watch_cursor(self) -> None:
         now = time.monotonic()
-        if self._focus_mode:
+        if self._focus_mode or self._convert_wheel is not None:
             return
         if not self.isVisible():
             if self._hidden_auto and not self._user_hidden and self._in_hotzone():
