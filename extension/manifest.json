@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Dynamic Island Bridge",
+  "version": "1.0.0",
+  "description": "Invia a Dynamic Island la percentuale dei download in corso di Chrome, Edge e Brave.",
+  "permissions": ["downloads", "alarms"],
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

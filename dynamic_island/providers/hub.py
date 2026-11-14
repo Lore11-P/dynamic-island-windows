@@ -20,10 +20,11 @@ class Hub(QObject):
     changed = Signal()
     notify = Signal(object)
 
-    def __init__(self, cfg: dict, demo: bool = False):
+    def __init__(self, cfg: dict, demo: bool = False, bridge=None):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
+        self.bridge = bridge
         self.media: dict | None = None
         self.downloads: list[dict] = []
         self.agents: list[dict] = []
@@ -66,6 +67,8 @@ class Hub(QObject):
             self.downloads_provider = DownloadsProvider(cfg)
             self.downloads_provider.updated.connect(self._on_downloads)
             self.downloads_provider.completed.connect(self._on_completed)
+            if bridge is not None:
+                self.downloads_provider.set_bridge(bridge)
             self._providers.append(self.downloads_provider)
 
         if cfg.get("show_steam", True):
@@ -288,7 +291,9 @@ class Hub(QObject):
                     parts.append(f"{theme.format_bytes(size)} / {theme.format_bytes(total)}")
                 else:
                     parts.append(theme.format_bytes(size))
-                if speed > 0:
+                if it.get("paused"):
+                    parts.append("in pausa")
+                elif speed > 0:
                     parts.append(theme.format_speed(speed))
                 downloads.append({
                     "id": it.get("id"),

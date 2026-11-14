@@ -237,7 +237,8 @@ class Island(QWidget):
             return
 
         media_playing = bool(self.hub.media and self.hub.media.get("status") == "Playing")
-        busy = bool(self.hub.agents) or self._notification is not None
+        unknown_dl = any(d.get("progress") is None for d in self.hub.downloads)
+        busy = bool(self.hub.agents) or self._notification is not None or unknown_dl
         if moving or media_playing or busy:
             self.update()
 

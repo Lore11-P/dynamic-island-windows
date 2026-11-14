@@ -3,8 +3,10 @@
 import ctypes
 import logging
 import os
+import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon,
@@ -13,10 +15,12 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import autostart, config, theme
+from .bridge import DownloadBridge
 from .providers.hub import Hub
 from .ui.island import Island
 
 SERVER_NAME = "DynamicIsland"
+EXTENSION_DIR = Path(__file__).resolve().parent.parent / "extension"
 QUNS_BUSY = 2
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 QUNS_PRESENTATION_MODE = 4
@@ -111,6 +115,17 @@ def main() -> None:
     hub = Hub(cfg, demo=demo)
     island = Island(hub, cfg, demo=demo)
     hub.set_logger(_log)
+
+    bridge = None
+    if not demo and cfg.get("show_downloads", True):
+        bridge = DownloadBridge()
+        if bridge.start():
+            hub.downloads_provider.set_bridge(bridge)
+            _log(f"download bridge listening on 127.0.0.1:{bridge.port}")
+        else:
+            _log("download bridge: port busy, extension progress disabled")
+            bridge = None
+
     hub.start()
 
     state = {"intent": True, "fs_hidden": False}
@@ -252,6 +267,27 @@ def main() -> None:
         "accent": theme.GREEN,
     }))
 
+    def open_extension_help() -> None:
+        try:
+            os.startfile(str(EXTENSION_DIR))
+        except Exception:
+            pass
+        try:
+            subprocess.Popen(
+                ["cmd", "/c", "start", "", "chrome", "chrome://extensions"],
+                creationflags=0x08000000,
+            )
+        except Exception:
+            pass
+        tray.showMessage(
+            "Estensione Chrome",
+            "Attiva Modalit\u00e0 sviluppatore, scegli \u201cCarica estensione non "
+            "pacchettizzata\u201d e seleziona la cartella extension.",
+        )
+
+    act_ext = menu.addAction("Estensione Chrome\u2026")
+    act_ext.triggered.connect(open_extension_help)
+
     menu.addSeparator()
     act_quit = menu.addAction("Esci")
     act_quit.triggered.connect(app.quit)
@@ -287,6 +323,11 @@ def main() -> None:
             hub.stop()
         except Exception:
             pass
+        if bridge is not None:
+            try:
+                bridge.stop()
+            except Exception:
+                pass
         try:
             server.close()
             QLocalServer.removeServer(SERVER_NAME)

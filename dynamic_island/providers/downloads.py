@@ -39,11 +39,16 @@ class DownloadsProvider(QObject):
         self._primed = False
         self._browser_prev: dict[str, tuple[int, float]] = {}
         self._browser_active: dict[str, dict] = {}
+        self._bridge_prev: dict[str, tuple[int, float]] = {}
+        self._bridge = None
         self._recent_completed: dict[str, float] = {}
         self._log = lambda *a: None
 
     def set_logger(self, fn) -> None:
         self._log = fn
+
+    def set_bridge(self, bridge) -> None:
+        self._bridge = bridge
 
     def start(self) -> None:
         if not self._dir.exists():
@@ -69,7 +74,15 @@ class DownloadsProvider(QObject):
     def _scan(self) -> None:
         now = time.time()
         browser_items, browser_current = self._browser_downloads(now)
-        items: list[dict] = list(browser_items)
+        bridge_items = self._bridge_downloads(now)
+        items: list[dict] = list(bridge_items) + list(browser_items)
+        bridge_paths = {_norm(it["path"]) for it in bridge_items if it.get("path")}
+        if bridge_paths:
+            items = [
+                it for it in items
+                if str(it.get("id") or "").startswith("bridge:")
+                or _norm(it.get("path") or "") not in bridge_paths
+            ]
         current_ids: set[str] = set()
         seen: set[str] = set()
 
@@ -109,6 +122,9 @@ class DownloadsProvider(QObject):
                         speed = (size - prev[0]) / dt
                 current_ids.add(entry.path)
                 base = name[: -len(suffix)] or name
+                self._prev[entry.path] = (size, now)
+                if self._bridge_covers(base, size, bridge_items):
+                    continue
                 items.append({
                     "id": entry.path,
                     "kind": "download",
@@ -120,7 +136,6 @@ class DownloadsProvider(QObject):
                     "progress": None,
                     "mtime": st.st_mtime,
                 })
-                self._prev[entry.path] = (size, now)
 
             if not self._primed:
                 continue
@@ -177,6 +192,64 @@ class DownloadsProvider(QObject):
         self.updated.emit({"items": items[:10], "dir": str(self._dir)})
 
     # --------------------------------------------------------------- browser
+    def _bridge_downloads(self, now: float) -> list[dict]:
+        if self._bridge is None:
+            return []
+        try:
+            raw = self._bridge.snapshot()
+        except Exception:
+            return []
+        items: list[dict] = []
+        keys: set[str] = set()
+        for entry in raw:
+            name = (entry.get("name") or "").strip()
+            path = entry.get("path") or ""
+            if not name:
+                name = os.path.basename(path) or "Download"
+            received = int(entry.get("bytes") or 0)
+            total = int(entry.get("total") or 0)
+            key = f"bridge:{entry.get('id') or path or name}"
+            keys.add(key)
+            progress = None
+            if total > 0:
+                progress = max(0.0, min(1.0, received / total))
+            speed = 0.0
+            paused = bool(entry.get("paused"))
+            prev = self._bridge_prev.get(key)
+            if prev and not paused:
+                dt = now - prev[1]
+                if dt > 0.15 and received >= prev[0]:
+                    speed = (received - prev[0]) / dt
+            self._bridge_prev[key] = (received, now)
+            items.append({
+                "id": key,
+                "kind": "download",
+                "name": name,
+                "path": path,
+                "bytes": received,
+                "total": total,
+                "speed": speed,
+                "progress": progress,
+                "paused": paused,
+                "mtime": now,
+            })
+        for key in list(self._bridge_prev):
+            if key not in keys:
+                self._bridge_prev.pop(key, None)
+        return items
+
+    def _bridge_covers(self, base: str, size: int, bridge_items: list[dict]) -> bool:
+        if not bridge_items:
+            return False
+        low = base.lower()
+        for item in bridge_items:
+            if (item.get("name") or "").lower() == low:
+                return True
+            received = int(item.get("bytes") or 0)
+            if received > 0 and size > 0 and abs(received - size) <= max(4096, received * 0.01):
+                return True
+        return False
+
     def _browser_downloads(self, now: float) -> tuple[list[dict], set[str]]:
         local = Path(os.environ.get("LOCALAPPDATA") or Path.home())
         roots = [
