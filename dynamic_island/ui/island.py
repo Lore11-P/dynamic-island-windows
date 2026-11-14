@@ -74,10 +74,12 @@ class Island(QWidget):
         self.sc = Spring(0.0, 200.0, 28.0)
         self.expand = Ease(0.0, 12.0)
         self.fade = Ease(1.0, 16.0)
+        self.icons = Ease(0.0, 14.0)
 
         self._mode = "idle"
         self._prev_mode: str | None = None
         self._expanded = False
+        self._icons_only = False
         self._pinned = False
         self._hover = False
         self._dropping = False
@@ -208,6 +210,7 @@ class Island(QWidget):
         moving |= self.sr.step(tr, dt)
         moving |= self.sc.step(tc, dt)
         moving |= self.expand.step(1.0 if self._expanded else 0.0, dt)
+        moving |= self.icons.step(1.0 if (self._icons_only and not self._expanded) else 0.0, dt)
 
         if self._prev_mode is not None:
             moving |= self.fade.step(1.0, dt)
@@ -250,6 +253,10 @@ class Island(QWidget):
             return (400.0, 128.0, 26.0, 0.0)
         if self._notification is not None:
             return (352.0, 60.0, 30.0, 0.0)
+        if self._icons_only and not self._expanded:
+            count = max(1, len(self._ongoing_items()))
+            width = min(340.0, 26.0 + count * 44.0)
+            return (width, 52.0, 26.0, 0.0)
         if self._expanded:
             return (MAX_W, float(self._expanded_height()), 28.0, 0.0)
         mode = self._mode
@@ -270,6 +277,29 @@ class Island(QWidget):
         if mode == "file":
             return (288.0, 48.0, 24.0, 0.0)
         return (120.0, 36.0, 18.0, 0.0)
+
+    def _ongoing_items(self) -> list[dict]:
+        items: list[dict] = []
+        media = self.hub.media
+        if media:
+            items.append({
+                "kind": "media",
+                "accent": theme.ACCENT_MUSIC,
+                "progress": self._media_progress(),
+            })
+        for download in self.hub.downloads[:2]:
+            items.append({
+                "kind": "download",
+                "accent": download.get("accent") or theme.ACCENT_DOWNLOAD,
+                "progress": download.get("progress"),
+            })
+        for _ in self.hub.agents[:2]:
+            items.append({"kind": "agent", "accent": theme.ACCENT_AGENT, "progress": None})
+        if self.hub.conversions:
+            items.append({"kind": "convert", "accent": theme.ACCENT, "progress": None})
+        if self.hub.files:
+            items.append({"kind": "files", "accent": theme.ACCENT, "progress": None})
+        return items[:6]
 
     def _radius(self) -> float:
         return max(2.0, min(self.sr.value, self.sh.value / 2.0, self.sw.value / 2.0))
@@ -441,12 +471,20 @@ class Island(QWidget):
         elif self._notification is not None:
             self._paint_notification(p, pill)
         else:
-            compact_alpha = max(0.0, 1.0 - self.expand.value * 2.2)
+            shown = max(self.expand.value, self.icons.value)
+            compact_alpha = max(0.0, 1.0 - shown * 2.2)
             if compact_alpha > 0.01:
                 self._paint_compact(p, pill, self._mode, compact_alpha * self.fade.value)
                 if self._prev_mode is not None and self.fade.value < 0.999:
                     self._paint_compact(p, pill, self._prev_mode,
                                          compact_alpha * (1.0 - self.fade.value))
+            if self.icons.value > 0.01 and not self._expanded:
+                a = max(0.0, min(1.0, (self.icons.value - 0.10) / 0.90))
+                if a > 0.01:
+                    p.save()
+                    p.setOpacity(a)
+                    self._paint_icons_only(p, pill)
+                    p.restore()
             if self._expanded or self.expand.value > 0.01:
                 a = max(0.0, min(1.0, (self.expand.value - 0.10) / 0.90))
                 if a > 0.01:
@@ -794,6 +832,40 @@ class Island(QWidget):
                                  rect.width() - 32.0, 2.0), 1.0, 1.0)
 
     # ------------------------------------------------------------- expanded
+    def _paint_icons_only(self, p: QPainter, pill: QRectF) -> None:
+        items = self._ongoing_items()
+        if not items:
+            return
+        count = len(items)
+        cell = min(46.0, max(38.0, (pill.width() - 16.0) / count))
+        total = cell * count
+        left = pill.center().x() - total / 2.0
+        cy = pill.center().y()
+        for index, item in enumerate(items):
+            cx = left + cell * (index + 0.5)
+            center = QPointF(cx, cy)
+            radius = 17.0
+            kind = item.get("kind")
+            accent = item.get("accent") or theme.ACCENT
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 8))
+            p.drawEllipse(center, radius, radius)
+            if kind in ("media", "download", "agent", "convert"):
+                ring = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
+                self._draw_ring(p, ring, item.get("progress"), accent, 1.8)
+            inner = QRectF(cx - radius + 6.0, cy - radius + 6.0,
+                           (radius - 6.0) * 2.0, (radius - 6.0) * 2.0)
+            if kind == "media":
+                icons.note(p, inner, accent)
+            elif kind == "download":
+                icons.download(p, inner, accent, 1.4)
+            elif kind == "agent":
+                icons.prompt(p, inner, accent, 1.3)
+            elif kind == "convert":
+                icons.convert(p, inner, accent, 1.3)
+            elif kind == "files":
+                icons.folder_icon(p, inner, theme.TEXT2, 1.3)
+
     def _paint_expanded(self, p: QPainter, pill: QRectF) -> None:
         blocks, _total = self._layout()
         origin = QPointF(pill.left(), pill.top())
@@ -1333,14 +1405,16 @@ class Island(QWidget):
         if (self._focus_mode or self._notification is not None
                 or not self._hover or self._expanded):
             return
-        self._expanded = True
-        self._pinned = False
+        if not self._ongoing_items():
+            return
+        self._icons_only = True
         self.update()
 
     def _collapse_from_leave(self) -> None:
         if self._pinned or self._hover or self._drag_out:
             return
         self._expanded = False
+        self._icons_only = False
         self.update()
 
     def hideEvent(self, event) -> None:
@@ -1364,7 +1438,7 @@ class Island(QWidget):
     def leaveEvent(self, event) -> None:
         self._hover = False
         self._hover_timer.stop()
-        if self._expanded and not self._pinned:
+        if (self._expanded or self._icons_only) and not self._pinned:
             self._leave_timer.start(int(self.cfg.get("hover_collapse_ms", 480)))
         super().leaveEvent(event)
 
@@ -1413,6 +1487,13 @@ class Island(QWidget):
         pos = event.position()
         if self._notification is not None:
             self._notification = None
+            self.update()
+            return
+        if self._icons_only and not self._expanded:
+            self._icons_only = False
+            self._expanded = True
+            self._pinned = True
+            self._leave_timer.stop()
             self.update()
             return
         if self._expanded:
@@ -1675,6 +1756,7 @@ class Island(QWidget):
         self._hover_timer.stop()
         self._leave_timer.stop()
         self._expanded = False
+        self._icons_only = False
         self._pinned = False
         self._notification = None
         self._peek_until = 0.0
@@ -1820,6 +1902,7 @@ class Island(QWidget):
         self._hover_timer.stop()
         self._leave_timer.stop()
         self._expanded = False
+        self._icons_only = False
         self._pinned = False
         self._peek_until = 0.0
         self._last_touch = time.monotonic()
