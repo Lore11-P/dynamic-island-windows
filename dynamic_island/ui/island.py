@@ -1500,14 +1500,13 @@ class Island(QWidget):
             self._inside_press = False
         if not paths:
             return
-        added = self.hub.shelf.add(paths)
-        if added:
-            self._last_touch = time.monotonic()
-            self._peek_until = 0.0
-            self.reveal()
-            self._expanded = True
-            self._pinned = True
-            self.update()
+        self.hub.shelf.add_dropped(paths)
+        self._last_touch = time.monotonic()
+        self._peek_until = 0.0
+        self.reveal()
+        self._expanded = True
+        self._pinned = True
+        self.update()
 
     def _open_convert_wheel(self, path: str) -> None:
         if self.hub.conversions.get(path):
@@ -1598,12 +1597,11 @@ class Island(QWidget):
             event.ignore()
             return
         event.acceptProposedAction()
-        added = self.hub.shelf.add(paths)
-        if added:
-            self._last_touch = time.monotonic()
-            self._peek_until = 0.0
-            self._expanded = True
-            self._pinned = False
+        self.hub.shelf.add_dropped(paths)
+        self._last_touch = time.monotonic()
+        self._peek_until = 0.0
+        self._expanded = True
+        self._pinned = False
         self.update()
 
     # ------------------------------------------------------------ auto hide

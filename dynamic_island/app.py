@@ -338,6 +338,17 @@ def main() -> None:
         except Exception:
             pass
 
+    def commit_session(manager) -> None:
+        try:
+            hub.shelf.cleanup_temp()
+        except Exception:
+            pass
+        try:
+            manager.release()
+        except Exception:
+            pass
+
+    app.commitDataRequest.connect(commit_session)
     app.aboutToQuit.connect(shutdown)
     app.exec()
 

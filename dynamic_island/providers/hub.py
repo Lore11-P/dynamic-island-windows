@@ -241,8 +241,8 @@ class Hub(QObject):
     def convert_file(self, path, target: str) -> bool:
         return self.converter.start(path, target)
 
-    def add_files(self, paths) -> int:
-        return self.shelf.add(paths)
+    def add_files(self, paths) -> None:
+        self.shelf.add_dropped(paths)
 
     def clear_files(self) -> None:
         self.shelf.clear()
