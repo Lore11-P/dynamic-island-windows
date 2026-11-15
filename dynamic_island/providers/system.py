@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tempfile
@@ -74,6 +75,15 @@ class SystemProvider(QObject):
         gpu = gpu_temp = gpu_mem = None
         if not self._gpu_missing:
             gpu, gpu_temp, gpu_mem = self._nvidia()
+        disk = None
+        try:
+            disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+        except Exception:
+            disk = None
+        try:
+            uptime = max(0.0, time.time() - psutil.boot_time())
+        except Exception:
+            uptime = 0.0
         self.updated.emit({
             "cpu": cpu,
             "cpu_temp": self._cpu_temp(),
@@ -83,6 +93,10 @@ class SystemProvider(QObject):
             "ram": float(mem.percent),
             "ram_used": int(mem.used),
             "ram_total": int(mem.total),
+            "disk": float(disk.percent) if disk else None,
+            "disk_free": int(disk.free) if disk else 0,
+            "disk_total": int(disk.total) if disk else 0,
+            "uptime": uptime,
             "cpu_name": self._cpu_name,
             "gpu_name": self._gpu_name,
             "at": time.time(),

@@ -1,6 +1,8 @@
 ﻿from __future__ import annotations
 
+import calendar
 import ctypes
+import datetime
 import logging
 import math
 import os
@@ -20,12 +22,18 @@ from ..spring import Ease, Spring
 from .art import ArtCache
 from .wheel import ConvertWheel
 
-WINDOW_W = 480
-WINDOW_H = 900
+WINDOW_W = 1080
+WINDOW_H = 540
 TOP = 10
 GAP = 8
-MAX_W = 424
+MAX_W = 1024
 MAX_CARD_H = WINDOW_H - TOP - 24
+
+MONTHS_IT = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+             "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
+DAYS_IT = ("luned\u00ec", "marted\u00ec", "mercoled\u00ec", "gioved\u00ec",
+           "venerd\u00ec", "sabato", "domenica")
+WEEK_IT = ("L", "M", "M", "G", "V", "S", "D")
 
 WM_NCHITTEST = 0x0084
 HTTRANSPARENT = -1
@@ -125,6 +133,7 @@ class Island(QWidget):
         self._outside_timer.start()
 
         self._last_tick = time.monotonic()
+        self._last_minute = -1
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(8)
@@ -236,6 +245,12 @@ class Island(QWidget):
                 self.update()
             return
 
+        if self._expanded and not self._icons_only:
+            minute = int(now // 60)
+            if minute != self._last_minute:
+                self._last_minute = minute
+                self.update()
+
         if not self.isVisible():
             return
 
@@ -258,7 +273,8 @@ class Island(QWidget):
             width = min(340.0, 26.0 + count * 44.0)
             return (width, 52.0, 26.0, 0.0)
         if self._expanded:
-            return (MAX_W, float(self._expanded_height()), 28.0, 0.0)
+            _blocks, height, width = self._layout()
+            return (width, height, 28.0, 0.0)
         mode = self._mode
         if mode == "music":
             if self._split() is not None:
@@ -322,92 +338,123 @@ class Island(QWidget):
     def _expanded_height(self) -> float:
         return self._layout()[1]
 
+    def _calendar_rows(self) -> int:
+        now = datetime.datetime.now()
+        offset = datetime.datetime(now.year, now.month, 1).weekday()
+        days = calendar.monthrange(now.year, now.month)[1]
+        return max(5, math.ceil((offset + days) / 7.0))
+
     def _layout(self):
-        pad = 20.0
-        y = 16.0
-        blocks: list[tuple] = []
-        media = self.hub.media
-        downloads = self.hub.downloads
-        agents = self.hub.agents
+        pad = 28.0
+        gap = 16.0
+        top = 16.0
         max_dl = int(self.cfg.get("max_download_rows", 2))
         max_ag = int(self.cfg.get("max_agent_rows", 2))
+        max_bt = int(self.cfg.get("max_bluetooth_rows", 2))
 
-        if media:
-            blocks.append(("media", QRectF(0, y, MAX_W, 128)))
-            y += 128
-        if downloads:
-            if blocks:
-                y += 12
-            blocks.append(("dl_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(downloads)))
-            y += 24
-            shown = downloads[:max_dl]
-            blocks.append(("dl_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
-            y += len(shown) * 40
-            if len(downloads) > len(shown):
-                y += 8
-        if agents:
-            if blocks:
-                y += 12
-            blocks.append(("ag_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(agents)))
-            y += 24
-            shown = agents[:max_ag]
-            blocks.append(("ag_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
-            y += len(shown) * 40
-            if len(agents) > len(shown):
-                y += 8
-        usage = self.hub.opencode_usage
-        if usage:
-            oc_rows, oc_plan = self._opencode_rows(usage)
-            if oc_rows:
-                if blocks:
-                    y += 12
-                blocks.append(("oc_header", QRectF(pad, y, MAX_W - 2 * pad, 24), oc_plan))
-                y += 24
-                blocks.append(("oc_rows", QRectF(pad, y, MAX_W - 2 * pad, len(oc_rows) * 26), oc_rows))
-                y += len(oc_rows) * 26
-        sysinfo = self.hub.system
-        if sysinfo:
-            if blocks:
-                y += 12
-            blocks.append(("sys_header", QRectF(pad, y, MAX_W - 2 * pad, 24),
-                           sysinfo.get("cpu_name") or ""))
-            y += 24
-            blocks.append(("sys_cells", QRectF(pad, y, MAX_W - 2 * pad, 44), sysinfo))
-            y += 44
-        bt = self.hub.bluetooth
-        if bt:
-            if blocks:
-                y += 12
-            connected = sum(1 for d in bt if d.get("connected"))
-            value = "spento" if self.hub.bluetooth_radio == "Off" else f"{connected}/{len(bt)}"
-            blocks.append(("bt_header", QRectF(pad, y, MAX_W - 2 * pad, 24), value))
-            y += 24
-            max_bt = int(self.cfg.get("max_bluetooth_rows", 2))
-            shown = bt[:max_bt]
-            blocks.append(("bt_rows", QRectF(pad, y, MAX_W - 2 * pad, len(shown) * 40), shown))
-            y += len(shown) * 40
-            if len(bt) > len(shown):
-                y += 8
-        files = self.hub.files
-        if files:
-            gap = 12 if blocks else 0
-            available = MAX_CARD_H - (y + gap + 24 + 16)
-            n = min(len(files), int(self.cfg.get("max_file_rows", 4)))
-            while n > 0 and (n * 40 + (8 if len(files) > n else 0)) > available:
-                n -= 1
-            if n > 0:
-                y += gap
-                blocks.append(("file_header", QRectF(pad, y, MAX_W - 2 * pad, 24), len(files)))
-                y += 24
-                shown = files[:n]
-                blocks.append(("file_rows", QRectF(pad, y, MAX_W - 2 * pad, n * 40), shown))
-                y += n * 40
-                if len(files) > n:
-                    y += 8
-        if not blocks:
-            blocks.append(("empty", QRectF(pad, y, MAX_W - 2 * pad, 72)))
-            y += 72
-        return blocks, y + 16
+        def col_clock():
+            rows: list[tuple] = []
+            y = top
+            rows.append(("clock", y, 40.0, None))
+            y += 40.0
+            rows.append(("date", y, 18.0, None))
+            y += 18.0 + 10.0
+            cal_h = 16.0 + 14.0 + self._calendar_rows() * 22.0 + 4.0
+            rows.append(("calendar", y, cal_h, None))
+            y += cal_h + 4.0
+            rows.append(("uptime", y, 16.0, None))
+            y += 16.0
+            files = self.hub.files
+            if files:
+                y += 14.0
+                rows.append(("file_header", y, 24.0, len(files)))
+                y += 24.0
+                n = min(len(files), int(self.cfg.get("max_file_rows", 4)))
+                rows.append(("file_rows", y, n * 40.0, files[:n]))
+                y += n * 40.0
+            return 252.0, rows
+
+        def col_media():
+            rows: list[tuple] = []
+            y = top
+            if self.hub.media:
+                rows.append(("media", y, 128.0, None))
+                y += 128.0
+            downloads = self.hub.downloads
+            if downloads:
+                if y > top:
+                    y += gap
+                rows.append(("dl_header", y, 24.0, len(downloads)))
+                y += 24.0
+                shown = downloads[:max_dl]
+                rows.append(("dl_rows", y, len(shown) * 40.0, shown))
+                y += len(shown) * 40.0
+            agents = self.hub.agents
+            if agents:
+                if y > top:
+                    y += gap
+                rows.append(("ag_header", y, 24.0, len(agents)))
+                y += 24.0
+                shown = agents[:max_ag]
+                rows.append(("ag_rows", y, len(shown) * 40.0, shown))
+                y += len(shown) * 40.0
+            return 384.0, rows
+
+        def col_system():
+            rows: list[tuple] = []
+            y = top
+            sysinfo = self.hub.system
+            if sysinfo:
+                rows.append(("sys_header", y, 24.0, sysinfo.get("cpu_name") or ""))
+                y += 24.0
+                rows.append(("sys_cells", y, 44.0, sysinfo))
+                y += 44.0 + 4.0
+                rows.append(("sys_disk", y, 26.0, sysinfo))
+                y += 26.0
+            usage = self.hub.opencode_usage
+            if usage:
+                oc_rows, oc_plan = self._opencode_rows(usage)
+                if oc_rows:
+                    if y > top:
+                        y += gap
+                    rows.append(("oc_header", y, 24.0, oc_plan))
+                    y += 24.0
+                    rows.append(("oc_rows", y, len(oc_rows) * 26.0, oc_rows))
+                    y += len(oc_rows) * 26.0
+            bt = self.hub.bluetooth
+            if bt:
+                if y > top:
+                    y += gap
+                connected = sum(1 for d in bt if d.get("connected"))
+                value = "spento" if self.hub.bluetooth_radio == "Off" else f"{connected}/{len(bt)}"
+                rows.append(("bt_header", y, 24.0, value))
+                y += 24.0
+                shown = bt[:max_bt]
+                rows.append(("bt_rows", y, len(shown) * 40.0, shown))
+                y += len(shown) * 40.0
+            return 300.0, rows
+
+        columns = [col_clock()]
+        middle = col_media()
+        if middle[1]:
+            columns.append(middle)
+        right = col_system()
+        if right[1]:
+            columns.append(right)
+
+        blocks: list[tuple] = []
+        x = pad
+        max_y = top
+        for width, rows in columns:
+            for kind, y, height, data in rows:
+                if data is None:
+                    blocks.append((kind, QRectF(x, y, width, height)))
+                else:
+                    blocks.append((kind, QRectF(x, y, width, height), data))
+                max_y = max(max_y, y + height)
+            x += width + gap
+        total_w = x - gap + pad
+        return blocks, max_y + 16.0, total_w
 
     def _opencode_rows(self, usage: dict) -> tuple[list[tuple[str, float, bool]], str]:
         go = usage.get("go") if isinstance(usage, dict) else None
@@ -867,7 +914,7 @@ class Island(QWidget):
                 icons.folder_icon(p, inner, theme.TEXT2, 1.3)
 
     def _paint_expanded(self, p: QPainter, pill: QRectF) -> None:
-        blocks, _total = self._layout()
+        blocks, _height, _width = self._layout()
         origin = QPointF(pill.left(), pill.top())
         mouse = self._mouse - origin
         p.save()
@@ -876,6 +923,16 @@ class Island(QWidget):
             kind = block[0]
             if kind == "media":
                 self._paint_media_expanded(p, block[1], origin)
+            elif kind == "clock":
+                self._paint_clock(p, block[1])
+            elif kind == "date":
+                self._paint_date(p, block[1])
+            elif kind == "calendar":
+                self._paint_calendar(p, block[1])
+            elif kind == "uptime":
+                self._paint_uptime(p, block[1])
+            elif kind == "sys_disk":
+                self._paint_sys_disk(p, block[1], block[2])
             elif kind == "dl_header":
                 self._paint_header(p, block[1], "Download", block[2])
             elif kind == "dl_rows":
@@ -904,16 +961,96 @@ class Island(QWidget):
                 self._paint_empty(p, block[1])
         p.restore()
 
+    def _paint_clock(self, p: QPainter, rect: QRectF) -> None:
+        now = datetime.datetime.now()
+        self._text(p, rect, now.strftime("%H:%M"), self._f(30, 600), theme.TEXT)
+
+    def _paint_date(self, p: QPainter, rect: QRectF) -> None:
+        now = datetime.datetime.now()
+        text = f"{DAYS_IT[now.weekday()]} {now.day} {MONTHS_IT[now.month - 1]}"
+        self._text(p, rect, text, self._f(11), theme.TEXT2)
+
+    def _paint_calendar(self, p: QPainter, rect: QRectF) -> None:
+        now = datetime.datetime.now()
+        title = f"{MONTHS_IT[now.month - 1].capitalize()} {now.year}"
+        self._text(p, QRectF(rect.left(), rect.top(), rect.width(), 16.0), title,
+                   self._f(11, 600), theme.TEXT2)
+        cell_w = rect.width() / 7.0
+        y = rect.top() + 18.0
+        for index, letter in enumerate(WEEK_IT):
+            self._text(p, QRectF(rect.left() + index * cell_w, y, cell_w, 12.0),
+                       letter, self._f(9), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+        y += 14.0
+        offset = datetime.datetime(now.year, now.month, 1).weekday()
+        days = calendar.monthrange(now.year, now.month)[1]
+        for day in range(1, days + 1):
+            index = offset + day - 1
+            row, col = divmod(index, 7)
+            cell = QRectF(rect.left() + col * cell_w, y + row * 22.0, cell_w, 22.0)
+            if day == now.day:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.alpha(theme.ACCENT, 40))
+                p.drawRoundedRect(cell.adjusted(2.0, 1.0, -2.0, -1.0), 6.0, 6.0)
+                color = theme.ACCENT
+                weight = 600
+            else:
+                color = theme.TEXT2 if col < 5 else theme.TEXT3
+                weight = 400
+            self._text(p, cell, str(day), self._f(10, weight), color,
+                       align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_uptime(self, p: QPainter, rect: QRectF) -> None:
+        info = self.hub.system or {}
+        seconds = int(info.get("uptime") or 0)
+        if seconds <= 0:
+            return
+        days, rem = divmod(seconds, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes = rem // 60
+        if days:
+            text = f"Attivo da {days}g {hours}h"
+        elif hours:
+            text = f"Attivo da {hours}h {minutes}m"
+        else:
+            text = f"Attivo da {minutes}m"
+        self._text(p, rect, text, self._f(10), theme.TEXT3)
+
+    def _paint_sys_disk(self, p: QPainter, rect: QRectF, info: dict) -> None:
+        total = int(info.get("disk_total") or 0)
+        free = int(info.get("disk_free") or 0)
+        pct = float(info.get("disk") or 0.0)
+        self._text(p, QRectF(rect.left(), rect.top(), 62.0, 22.0), "Disco C:",
+                   self._f(10), theme.TEXT3)
+        value = "\u2014"
+        if total > 0:
+            value = f"{free / float(2 ** 30):.0f} GB liberi / {total / float(2 ** 30):.0f} GB"
+        self._text(p, QRectF(rect.left() + 62.0, rect.top(), rect.width() - 62.0, 22.0),
+                   value, self._f(10, 500), theme.TEXT2,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                   elide=True)
+        bar = QRectF(rect.left(), rect.bottom() - 4.0, rect.width(), 3.0)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.TRACK)
+        p.drawRoundedRect(bar, 1.5, 1.5)
+        if pct > 0:
+            p.setBrush(theme.RED if pct >= 92.0 else theme.ACCENT)
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                     max(2.0, bar.width() * min(100.0, pct) / 100.0), 3.0),
+                              1.5, 1.5)
+
     def _paint_media_expanded(self, p: QPainter, rect: QRectF, origin: QPointF) -> None:
         media = self.hub.media
         if not media:
             return
-        pad = 20.0
-        art = QRectF(pad, rect.top(), 64.0, 64.0)
+        pad = 16.0
+        left = rect.left()
+        right = rect.right()
+        art = QRectF(left + pad, rect.top(), 64.0, 64.0)
         self._draw_art(p, art, media, 10.0)
 
-        tx = art.right() + 16.0
-        tw = MAX_W - tx - pad
+        tx = art.right() + 14.0
+        tw = right - pad - tx
         self._text(p, QRectF(tx, rect.top() + 2, tw, 20),
                    media.get("title") or "", self._f(15, 600), theme.TEXT, elide=True)
         self._text(p, QRectF(tx, rect.top() + 24, tw, 16),
@@ -927,7 +1064,7 @@ class Island(QWidget):
 
         accent = self._art_accent(media)
         progress = self._media_progress()
-        bar = QRectF(pad, rect.top() + 76.0, MAX_W - pad * 2.0, 4.0)
+        bar = QRectF(left + pad, rect.top() + 76.0, rect.width() - pad * 2.0, 4.0)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.TRACK)
         p.drawRoundedRect(bar, 2.0, 2.0)
@@ -941,14 +1078,14 @@ class Island(QWidget):
 
         dur = float(media.get("durationSec") or 0.0)
         pos = self.hub.position_now()
-        self._text(p, QRectF(pad, rect.top() + 84.0, 80, 14), theme.format_clock(pos),
+        self._text(p, QRectF(left + pad, rect.top() + 84.0, 80, 14), theme.format_clock(pos),
                    self._f(10), theme.TEXT3)
         if dur > 0:
-            self._text(p, QRectF(MAX_W - pad - 80, rect.top() + 84.0, 80, 14),
+            self._text(p, QRectF(right - pad - 80, rect.top() + 84.0, 80, 14),
                        theme.format_clock(dur), self._f(10), theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        cx = MAX_W / 2.0
+        cx = rect.center().x()
         cy = rect.top() + 108.0
         prev_r = QRectF(cx - 56.0, cy - 16.0, 32.0, 32.0)
         play_r = QRectF(cx - 18.0, cy - 18.0, 36.0, 36.0)
@@ -1134,7 +1271,7 @@ class Island(QWidget):
                 if temp is not None:
                     value += f" \u00b7 {float(temp):.0f}\u00b0"
             self._text(p, QRectF(x, rect.top() + 12.0, cell_w, 18.0), value,
-                       self._f(11, 600), theme.RED if hot else theme.TEXT, elide=True)
+                       self._f(10, 600), theme.RED if hot else theme.TEXT, elide=True)
             bar = QRectF(x, rect.bottom() - 5.0, cell_w, 3.0)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.TRACK)

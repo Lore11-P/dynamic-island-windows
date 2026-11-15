@@ -24,7 +24,10 @@ agenti di coding, file e stato del sistema.
   riavvio.
 - **Limiti OpenCode** — consumo della quota OpenCode Go (5 ore, settimana, mese) e
   budget del workspace Console.
-- **Sistema** — uso di CPU, GPU e RAM, con temperatura GPU e (opzionale) CPU.
+- **Ora e calendario** — orologio, data in italiano e mini calendario del mese con
+  oggi evidenziato, più il tempo di attività del PC.
+- **Sistema** — uso di CPU, GPU e RAM, spazio libero su `C:` e temperatura GPU e
+  (opzionale) CPU.
 - **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
 - **Animazioni** — molle smorzate, timer preciso a 8 ms, fade morbidi; passando il
   cursore compaiono solo le icone delle attività in corso, il pannello completo si
@@ -45,21 +48,36 @@ agenti di coding, file e stato del sistema.
 
 ## Installazione
 
+### 1. Requisiti di base
+
+- Windows 10 o 11 aggiornato
+- Python 3.11 o superiore nel `PATH` (`python --version`)
+- Git, oppure scarica lo ZIP del repository da GitHub
+
+### 2. Clona e installa
+
 ```powershell
 git clone https://github.com/Lore11-P/dynamic-island-windows.git
 cd dynamic-island-windows
 .\install.ps1
 ```
 
-`install.ps1` crea la virtualenv `.venv` e installa `requirements.txt`.
+`install.ps1` crea la virtualenv `.venv` e installa `requirements.txt`
+(PySide6, Pillow, psutil, pypdf, pypandoc, trimesh, rawpy…).
 
-Avvio:
+Se PowerShell blocca l'esecuzione dello script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+### 3. Avvia
 
 ```powershell
 .\run.bat
 ```
 
-Per lo sviluppo, con la console visibile:
+L'isola compare in alto al centro. Per vedere la console durante lo sviluppo:
 
 ```powershell
 .\.venv\Scripts\python.exe -m dynamic_island
@@ -71,11 +89,33 @@ Per provare l'interfaccia con dati finti:
 .\run.bat --demo
 ```
 
+### 4. Componenti opzionali
+
+- **LibreOffice** — conversioni di documenti con layout intatto
+- **FFmpeg** nel `PATH` — conversioni audio/video
+- **Estensione Chrome** — percentuale dei download del browser (vedi sotto)
+- **Helper temperatura CPU** — temperatura della CPU (vedi sotto)
+
+### 5. Avvio automatico
+
+Menu dell'icona nella tray → **Avvia all'accensione**.
+
+### 6. Aggiornare
+
+```powershell
+git pull
+.\install.ps1
+```
+
 ## Uso
 
 L'isola parte in alto al centro. Porta il cursore nella zona in alto per farla
 comparire; passa sopra per vedere le icone delle attività, clicca per aprire il
 pannello completo.
+
+Il pannello si apre **in orizzontale**, su tre colonne: a sinistra ora, data,
+calendario e file; al centro musica, download e agenti; a destra sistema,
+OpenCode e Bluetooth. Non allunga l'isola verso il basso.
 
 Dal menu dell'icona nella tray:
 
