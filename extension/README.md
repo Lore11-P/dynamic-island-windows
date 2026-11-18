@@ -12,12 +12,12 @@ L'installazione va fatta **una volta sola** e richiede circa un minuto.
 ## Prima di iniziare
 
 - Dynamic Island deve essere in esecuzione (icona nella tray).
-- La cartella dell'estensione deve restare dove si trova:
-  `C:\Users\utente\DynamicIsland\extension`
-  Chrome la carica da lì: se la sposti o la cancelli, l'estensione smette di funzionare.
+- La cartella `extension` del progetto deve restare dove si trova: Chrome la carica
+  da lì, se la sposti o la cancelli l'estensione smette di funzionare.
 
 Il modo più rapido per aprire tutto: **menu dell'isola → Estensione Chrome…**
-Si aprono la cartella `extension` e la pagina delle estensioni del browser.
+Si apre la cartella `extension`. Su Linux la pagina delle estensioni va aperta a
+mano (`chrome://extensions`).
 
 ---
 
@@ -31,9 +31,8 @@ Si aprono la cartella `extension` e la pagina delle estensioni del browser.
 
 3. Premi **Carica estensione non pacchettizzata**.
 
-4. Si apre la finestra per scegliere una cartella. Vai in:
-   `C:\Users\utente\DynamicIsland`
-   seleziona la cartella **`extension`** e premi **Seleziona cartella**.
+4. Si apre la finestra per scegliere una cartella. Vai nella cartella del progetto
+   e seleziona la cartella **`extension`**, poi premi **Seleziona cartella**.
 
 5. Ora nella lista compare la scheda **Dynamic Island Bridge**.
    Non ha pulsanti da premere: lavora in background.
@@ -69,7 +68,8 @@ Se la percentuale non compare, controlla in ordine:
 - **La cartella esiste ancora?** Se hai spostato `C:\Users\utente\DynamicIsland\extension`,
   ricarica l'estensione dalla nuova posizione (passo 3) oppure rimettila al suo posto.
 - **Porta occupata?** L'isola usa `127.0.0.1:8765`. Se un altro programma la occupa,
-  nel log `%APPDATA%\DynamicIsland\island.log` trovi
+  nel log `%APPDATA%\DynamicIsland\island.log` (Windows) o
+  `~/.config/dynamic-island/island.log` (Linux) trovi
   `download bridge: port busy`. Chiudi il programma che la usa e riavvia l'isola.
 - **Riavvia l'estensione:** in `chrome://extensions` premi l'icona ↻ sulla scheda
   *Dynamic Island Bridge*, poi riprova il download.

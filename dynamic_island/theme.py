@@ -24,7 +24,10 @@ ACCENT_STEAM = ACCENT
 ACCENT_AGENT = ACCENT
 ACCENT_NOTIFY = ACCENT
 
-FAMILIES = ["Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe UI", "Arial"]
+FAMILIES = [
+    "Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe UI",
+    "Inter", "Cantarell", "Noto Sans", "DejaVu Sans", "Arial",
+]
 
 
 def font(px: float, weight: int = QFont.Weight.Normal, spacing: float = 0.0) -> QFont:

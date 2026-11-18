@@ -8,16 +8,15 @@ import math
 import os
 import subprocess
 import time
-from ctypes import wintypes
 
 from PySide6.QtCore import (QEasingCurve, QMimeData, QPoint, QPointF, QPropertyAnimation,
                             QRectF, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
                            QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QPixmap)
+                           QPixmap, QRegion)
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
-from .. import config, icons, theme
+from .. import config, icons, platform, theme
 from ..spring import Ease, Spring
 from .art import ArtCache
 from .wheel import ConvertWheel
@@ -130,10 +129,12 @@ class Island(QWidget):
         self._outside_timer = QTimer(self)
         self._outside_timer.setInterval(40)
         self._outside_timer.timeout.connect(self._watch_outside_click)
-        self._outside_timer.start()
+        if platform.IS_WINDOWS:
+            self._outside_timer.start()
 
         self._last_tick = time.monotonic()
         self._last_minute = -1
+        self._mask_region = None
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(8)
@@ -144,6 +145,7 @@ class Island(QWidget):
         self.hub.notify.connect(self.show_notification)
         self._sync()
         self._snap_geometry()
+        self._update_input_mask(*self._rects())
 
     # ------------------------------------------------------------------ setup
     def move_to(self, screen=None) -> None:
@@ -220,6 +222,8 @@ class Island(QWidget):
         moving |= self.sc.step(tc, dt)
         moving |= self.expand.step(1.0 if self._expanded else 0.0, dt)
         moving |= self.icons.step(1.0 if (self._icons_only and not self._expanded) else 0.0, dt)
+        if self._mask_supported():
+            self._update_input_mask(*self._rects())
 
         if self._prev_mode is not None:
             moving |= self.fade.step(1.0, dt)
@@ -1020,7 +1024,8 @@ class Island(QWidget):
         total = int(info.get("disk_total") or 0)
         free = int(info.get("disk_free") or 0)
         pct = float(info.get("disk") or 0.0)
-        self._text(p, QRectF(rect.left(), rect.top(), 62.0, 22.0), "Disco C:",
+        disk_label = "Disco C:" if platform.IS_WINDOWS else "Disco /"
+        self._text(p, QRectF(rect.left(), rect.top(), 62.0, 22.0), disk_label,
                    self._f(10), theme.TEXT3)
         value = "\u2014"
         if total > 0:
@@ -1626,6 +1631,9 @@ class Island(QWidget):
             self._notification = None
             self.update()
             return
+        if not self._hit(QPointF(pos)):
+            self._dismiss_outside()
+            return
         if self._icons_only and not self._expanded:
             self._icons_only = False
             self._expanded = True
@@ -1749,10 +1757,21 @@ class Island(QWidget):
             self._open_convert_wheel(action[8:])
             return
         if action == "settings:bluetooth":
-            try:
-                os.startfile("ms-settings:bluetooth")
-            except Exception:
-                pass
+            if platform.IS_WINDOWS:
+                try:
+                    os.startfile("ms-settings:bluetooth")
+                except Exception:
+                    pass
+            else:
+                for command in (["gnome-control-center", "bluetooth"], ["blueman-manager"]):
+                    try:
+                        subprocess.Popen(
+                            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        break
+                    except Exception:
+                        continue
             return
         if action.startswith("open:"):
             self._open_path(action[5:], select=True)
@@ -1760,11 +1779,22 @@ class Island(QWidget):
         if action.startswith("dir:"):
             self._open_path(action[4:], select=False)
 
+    def contextMenuEvent(self, event) -> None:
+        menu = QMenu(self)
+        toggle = menu.addAction("Mostra / Nascondi")
+        toggle.triggered.connect(
+            lambda: self.hide_by_user() if self.isVisible() else self.reveal()
+        )
+        menu.addSeparator()
+        quit_action = menu.addAction("Esci")
+        quit_action.triggered.connect(QApplication.quit)
+        menu.exec(event.globalPos())
+
     def add_files_dialog(self) -> None:
         self._dialog_open = True
         try:
             paths, _filter = QFileDialog.getOpenFileNames(
-                None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*.*)"
+                None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*)"
             )
         finally:
             self._dialog_open = False
@@ -1804,17 +1834,17 @@ class Island(QWidget):
 
     @staticmethod
     def _open_path(path: str, select: bool) -> None:
-        try:
-            if not path:
-                return
-            if select and os.path.isfile(path):
-                subprocess.Popen(["explorer", "/select," + os.path.normpath(path)])
-            elif os.path.isdir(path):
-                os.startfile(os.path.normpath(path))
-            elif os.path.isfile(path):
-                os.startfile(os.path.normpath(path))
-        except Exception:
-            pass
+        if not path:
+            return
+        if select and os.path.isfile(path):
+            if platform.IS_WINDOWS:
+                try:
+                    subprocess.Popen(["explorer", "/select," + os.path.normpath(path)])
+                    return
+                except Exception:
+                    pass
+            path = os.path.dirname(path) or path
+        platform.open_path(path)
 
     # ------------------------------------------------------------- drops
     @staticmethod
@@ -2007,12 +2037,7 @@ class Island(QWidget):
 
     @staticmethod
     def _mouse_buttons_down() -> bool:
-        try:
-            user32 = ctypes.windll.user32
-            return bool((user32.GetAsyncKeyState(0x01) & 0x8000) or
-                        (user32.GetAsyncKeyState(0x02) & 0x8000))
-        except Exception:
-            return False
+        return platform.mouse_buttons_down()
 
     def _watch_outside_click(self) -> None:
         down = self._mouse_buttons_down()
@@ -2062,6 +2087,9 @@ class Island(QWidget):
 
     # --------------------------------------------------------------- native
     def nativeEvent(self, eventType, message):
+        if not platform.IS_WINDOWS:
+            return super().nativeEvent(eventType, message)
+        from ctypes import wintypes
         try:
             if bytes(eventType) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
                 msg = wintypes.MSG.from_address(int(message))
@@ -2074,6 +2102,27 @@ class Island(QWidget):
         except Exception:
             pass
         return super().nativeEvent(eventType, message)
+
+    def _update_input_mask(self, pill: QRectF, circle: QRectF) -> None:
+        if not self._mask_supported():
+            return
+        region = QRegion(pill.adjusted(-15.0, -15.0, 15.0, 15.0).toRect())
+        if circle.width() > 1.0:
+            region = region.united(
+                QRegion(circle.adjusted(-14.0, -14.0, 14.0, 14.0).toRect())
+            )
+        if region != self._mask_region:
+            self._mask_region = region
+            self.setMask(region)
+
+    @staticmethod
+    def _mask_supported() -> bool:
+        if not platform.IS_LINUX:
+            return False
+        try:
+            return not QGuiApplication.platformName().lower().startswith("wayland")
+        except Exception:
+            return False
 
     def _hit(self, pos: QPointF) -> bool:
         pill, circle = self._pill_rect, self._circle_rect

@@ -13,7 +13,11 @@ from PySide6.QtCore import QObject, Signal
 HOME = Path(os.path.expanduser("~"))
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or (HOME / ".codex"))
 CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (HOME / ".claude"))
-_APPDATA = Path(os.environ.get("APPDATA") or HOME)
+_APPDATA = Path(
+    os.environ.get("APPDATA")
+    or os.environ.get("XDG_CONFIG_HOME")
+    or (HOME / ".config")
+)
 CURSOR_HOME = Path(os.environ.get("CURSOR_DATA_DIR") or (_APPDATA / "Cursor"))
 
 ACTIVE_MS = 90_000
@@ -367,6 +371,17 @@ def _claude_sessions() -> list[dict]:
 # --------------------------------------------------------------------------- #
 def _process_names() -> set[str]:
     names: set[str] = set()
+    from .. import platform
+    if not platform.IS_WINDOWS:
+        try:
+            import psutil
+            for proc in psutil.process_iter(["name"]):
+                name = (proc.info.get("name") or "").lower()
+                if name:
+                    names.add(name)
+        except Exception:
+            pass
+        return names
     try:
         import ctypes
         from ctypes import wintypes
@@ -406,7 +421,8 @@ def _process_names() -> set[str]:
 
 
 def _cursor_sessions() -> list[dict]:
-    if not os.environ.get("CURSOR_DATA_DIR") and "cursor.exe" not in _process_names():
+    if not os.environ.get("CURSOR_DATA_DIR") and not (
+            {"cursor.exe", "cursor"} & _process_names()):
         return []
     storage = CURSOR_HOME / "User" / "workspaceStorage"
     if not storage.is_dir():
@@ -438,7 +454,7 @@ def _cursor_sessions() -> list[dict]:
         data = json.loads((folder / "workspace.json").read_text(encoding="utf-8-sig"))
         uri = data.get("folder") or data.get("workspace") or ""
         if isinstance(uri, str) and uri.startswith("file:///"):
-            path = urllib.parse.unquote(uri[8:]).replace("/", "\\")
+            path = urllib.parse.unquote(uri[8:])
         elif isinstance(uri, str):
             path = uri
     except Exception:

@@ -1,8 +1,8 @@
-# Dynamic Island per Windows
+# Dynamic Island per Windows e Linux
 
-Una Dynamic Island in stile iPhone per Windows, scritta in Python con PySide6: un
-widget flottante sempre in alto, senza cornice, che mostra musica, download,
-agenti di coding, file e stato del sistema.
+Una Dynamic Island in stile iPhone per il desktop, scritta in Python con PySide6:
+un widget flottante sempre in alto, senza cornice, che mostra musica, download,
+agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
 
 ![Anteprima](docs/preview.png)
 
@@ -26,8 +26,8 @@ agenti di coding, file e stato del sistema.
   budget del workspace Console.
 - **Ora e calendario** — orologio, data in italiano e mini calendario del mese con
   oggi evidenziato, più il tempo di attività del PC.
-- **Sistema** — uso di CPU, GPU e RAM, spazio libero su `C:` e temperatura GPU e
-  (opzionale) CPU.
+- **Sistema** — uso di CPU, GPU e RAM, spazio libero del disco di sistema e
+  temperatura GPU e (opzionale su Windows) CPU.
 - **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
 - **Animazioni** — molle smorzate, timer preciso a 8 ms, fade morbidi; passando il
   cursore compaiono solo le icone delle attività in corso, il pannello completo si
@@ -37,14 +37,15 @@ agenti di coding, file e stato del sistema.
 
 ## Requisiti
 
-- Windows 10 o 11
+- Windows 10 o 11, oppure Linux con X11 (Wayland: funzioni limitate)
 - Python 3.11+ (testato con 3.14)
 - PySide6 6.12 (installato da `requirements.txt`)
 - **Opzionale** — LibreOffice per convertire i documenti con il layout intatto
 - **Opzionale** — FFmpeg nel `PATH` per audio e video
 - **Opzionale** — estensione Chrome per la percentuale dei download del browser
-- **Opzionale** — helper con privilegi elevati per la temperatura della CPU
+- **Opzionale** — helper con privilegi elevati per la temperatura della CPU (solo Windows)
 - Per GPU e temperatura GPU serve una scheda **NVIDIA** con `nvidia-smi` nel `PATH`
+- Su Linux: `playerctl` per la musica, `bluetoothctl` (BlueZ) per il Bluetooth
 
 ## Installazione
 
@@ -107,6 +108,64 @@ git pull
 .\install.ps1
 ```
 
+Su Linux: `git pull && ./install.sh`.
+
+## Linux
+
+Serve **glibc ≥ 2.34**: Ubuntu 22.04+ / Debian 12+ (su ARM64: Ubuntu 24.04+).
+Le wheel di PySide6 6.12 non esistono per distribuzioni più vecchie.
+
+### Dipendenze di sistema (Debian/Ubuntu)
+
+```bash
+sudo apt install python3 python3-venv python3-pip \
+  libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
+  libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+  libxcb-randr0 libxcb-xfixes0 libxcb-sync1 libxcb-xkb1 libxcb-util1 \
+  libx11-xcb1 libfontconfig1 libxrender1 libgl1 xdg-utils \
+  playerctl bluez
+sudo systemctl enable --now bluetooth
+```
+
+Per la tray su GNOME serve l'estensione **AppIndicator**
+(`sudo apt install gnome-shell-extension-appindicator`, poi riattivala).
+Senza tray puoi usare il menu col **tasto destro sull'isola** oppure
+`pkill -f dynamic_island`.
+
+### Installa e avvia
+
+```bash
+cd dynamic-island-windows
+./install.sh
+./run.sh
+```
+
+Se `./install.sh` dà "Permission denied": `bash install.sh`. Con
+`./run.sh --demo` si parte con dati finti. Per staccare l'isola dal terminale:
+`setsid ./run.sh`.
+
+### Wayland
+
+Su Wayland il compositore ignora sempre-in-alto, posizione e maschera dei click.
+L'app forza automaticamente il backend **xcb** (XWayland) quando `DISPLAY` è
+disponibile; per farlo a mano: `QT_QPA_PLATFORM=xcb ./run.sh`.
+
+### Cosa cambia su Linux
+
+- **Musica** — via MPRIS con `playerctl` (Spotify, browser, VLC…).
+- **Bluetooth** — via `bluetoothctl` (BlueZ).
+- **Temperatura CPU** — letta da `/sys/class/hwmon` o `/sys/class/thermal`:
+  nessun helper elevato, la voce nel menu non serve.
+- **Download** — cartella XDG (`~/Scaricati` o `~/Downloads`), Chrome / Chromium /
+  Edge / Brave e Steam (`~/.steam`, `~/.local/share/Steam`, flatpak, snap).
+- **Disco** — spazio libero di `/` invece di `C:`.
+- **Avvio automatico** — `~/.config/autostart/dynamic-island.desktop`, creato al
+  primo avvio (`autostart: true`); disattivalo dal menu se non lo vuoi.
+- **Finestra** — su X11 sempre in alto e click-through; “Nascondi a schermo
+  intero” e la chiusura al click fuori sono solo Windows.
+- **Estensione Chrome** — identica a Windows (la pagina `chrome://extensions` va
+  aperta a mano).
+
 ## Uso
 
 L'isola parte in alto al centro. Porta il cursore nella zona in alto per farla
@@ -159,10 +218,14 @@ PowerShell avviato con un'attività pianificata.
 L'attività `DynamicIslandCpuTemp` parte all'accesso e aggiorna il file ogni 3
 secondi. La temperatura della GPU invece arriva da `nvidia-smi` senza privilegi.
 
+Su **Linux** non serve nulla: la temperatura viene letta automaticamente da
+`/sys/class/hwmon` (coretemp, k10temp, zenpower) o `/sys/class/thermal`.
+
 ## Configurazione
 
-Il file di configurazione è `%APPDATA%\DynamicIsland\config.json`. Viene creato al
-primo avvio e modificato dal menu della tray; si può anche modificare a mano.
+Il file di configurazione è `%APPDATA%\DynamicIsland\config.json` su Windows e
+`~/.config/dynamic-island/config.json` su Linux. Viene creato al primo avvio e
+modificato dal menu della tray; si può anche modificare a mano.
 
 | Chiave | Default | Significato |
 | --- | --- | --- |
@@ -188,17 +251,19 @@ primo avvio e modificato dal menu della tray; si può anche modificare a mano.
 | `max_file_rows` | `4` | Righe file visibili |
 | `max_files` | `20` | File massimi nella shelf |
 | `max_bluetooth_rows` | `2` | Righe Bluetooth visibili |
-| `autostart` | `true` | Avvio automatico con Windows |
+| `autostart` | `true` | Avvio automatico con il sistema |
 
-I log sono in `%APPDATA%\DynamicIsland\island.log`.
+I log sono in `%APPDATA%\DynamicIsland\island.log` su Windows e in
+`~/.config/dynamic-island/island.log` su Linux.
 
 ## File temporanei
 
-I file trascinati sull'isola vengono **copiati** in
-`%TEMP%\DynamicIsland\Shelf`: l'originale resta dov'è. Le copie vengono cancellate
-allo spegnimento di Windows (e al primo avvio dopo un riavvio), quindi la shelf è
-una memoria temporanea su disco, non in RAM. Rimuovendo un file o svuotando la
-lista, la copia viene cancellata subito.
+I file trascinati sull'isola vengono **copiati** nella cartella temporanea di
+sistema (`%TEMP%\DynamicIsland\Shelf` su Windows, `/tmp/DynamicIsland/Shelf` su
+Linux): l'originale resta dov'è. Le copie vengono cancellate allo spegnimento (e
+al primo avvio dopo un riavvio), quindi la shelf è una memoria temporanea su disco,
+non in RAM. Rimuovendo un file o svuotando la lista, la copia viene cancellata
+subito.
 
 ## Struttura del progetto
 
@@ -207,6 +272,7 @@ dynamic_island/
   app.py              avvio, tray, server locale
   bridge.py           endpoint 127.0.0.1:8765 per l'estensione Chrome
   config.py           percorsi e configurazione
+  platform.py         differenze Windows/Linux (percorsi, boot, autostart, click)
   convert.py          motore di conversione (Pillow, LibreOffice, FFmpeg, …)
   icons.py            icone a linee disegnate con QPainter
   shelf.py            shelf temporanea dei file
@@ -228,6 +294,7 @@ dynamic_island/
     art.py            cache copertine
 extension/            estensione Chrome (bridge)
 scripts/              helper PowerShell (media, Bluetooth, temperatura)
+run.sh / install.sh   avvio e installazione su Linux
 docs/preview.png      anteprima
 ```
 
@@ -235,11 +302,13 @@ docs/preview.png      anteprima
 
 - La percentuale dei download del browser richiede l'estensione: senza, Chrome non
   espone i byte totali finché il download non è finito.
-- La temperatura della CPU richiede l'helper elevato; senza, la riga CPU mostra solo
-  la percentuale.
+- La temperatura della CPU su Windows richiede l'helper elevato; senza, la riga CPU
+  mostra solo la percentuale. Su Linux viene letta dai sensori di sistema.
 - GPU e temperatura GPU sono lette con `nvidia-smi`: su schede non NVIDIA la voce
   GPU resta vuota.
 - Gli aggiornamenti Steam dipendono dai manifest locali di Steam.
+- Su Linux con Wayland il compositore può ignorare sempre-in-alto e la maschera dei
+  click: meglio X11.
 - L'API dei limiti OpenCode è marcata *experimental*: se cambia, la sezione sparisce
   senza rompere il resto.
 

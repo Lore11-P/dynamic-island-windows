@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Porting Linux** — avvio con `install.sh` / `run.sh`, musica via MPRIS
+  (`playerctl`), Bluetooth via `bluetoothctl`, temperatura CPU da
+  `/sys/class/hwmon`, percorsi XDG per config e download, autostart `.desktop`,
+  click-through con maschera X11 e percorsi Chrome/Steam/Edge/Brave per Linux.
 - **Pannello orizzontale** — l'isola si apre su tre colonne invece di allungarsi
   verso il basso: ora, data e mini calendario a sinistra, musica/download/agenti
   al centro, sistema/OpenCode/Bluetooth a destra. Se una colonna è vuota viene

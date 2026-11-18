@@ -4,14 +4,15 @@ import json
 import os
 from pathlib import Path
 
+from . import platform
+
 APP_NAME = "Dynamic Island"
 APP_ID = "DynamicIsland"
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
 
-_APPDATA = Path(os.environ.get("APPDATA") or Path.home())
-DATA_DIR = _APPDATA / APP_ID
+DATA_DIR = platform.config_dir()
 CONFIG_PATH = DATA_DIR / "config.json"
 LOG_PATH = DATA_DIR / "island.log"
 

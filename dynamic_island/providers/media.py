@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import config
+from .. import config, platform
 
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = platform.CREATE_NO_WINDOW
 PS = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 STOP_FILE = Path(tempfile.gettempdir()) / "dynamic_island_stop"
 
@@ -28,6 +30,7 @@ class MediaProvider(QObject):
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._state = {"active": None, "sessions": [], "at": time.monotonic()}
+        self._player = ""
         self._clock_id = None
         self._clock_pos = 0.0
         self._clock_at = time.monotonic()
@@ -38,6 +41,10 @@ class MediaProvider(QObject):
         self._log = fn
 
     def start(self) -> None:
+        if platform.IS_LINUX:
+            self._thread = threading.Thread(target=self._run_linux, name="media-mpris", daemon=True)
+            self._thread.start()
+            return
         if not (config.SCRIPTS_DIR / "smtc_bridge.ps1").exists():
             self._log("media: smtc_bridge.ps1 missing")
             return
@@ -82,6 +89,9 @@ class MediaProvider(QObject):
         return max(0.0, pos)
 
     def action(self, name: str) -> None:
+        if platform.IS_LINUX:
+            self._linux_action(name)
+            return
         script = config.SCRIPTS_DIR / "smtc_action.ps1"
         if not script.exists():
             return
@@ -97,6 +107,111 @@ class MediaProvider(QObject):
             )
         except Exception as exc:
             self._log(f"media action failed: {exc}")
+
+    # ------------------------------------------------------------- linux
+    def _run_linux(self) -> None:
+        if shutil.which("playerctl") is None:
+            self._log("media: playerctl non trovato (sudo apt install playerctl)")
+            return
+        interval = max(0.4, float(self._cfg.get("media_poll_ms", 700)) / 1000.0)
+        while not self._stop.is_set():
+            try:
+                self._poll_playerctl()
+            except Exception as exc:
+                self._log(f"media playerctl error: {exc}")
+            self._stop.wait(interval)
+
+    def _playerctl(self, args: list[str]) -> str:
+        try:
+            result = subprocess.run(
+                ["playerctl", *args], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=2,
+            )
+        except Exception:
+            return ""
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    def _poll_playerctl(self) -> None:
+        rows = self._playerctl([
+            "-a", "metadata", "--format",
+            "{{playerName}}\t{{status}}\t{{xesam:title}}\t{{xesam:artist}}"
+            "\t{{xesam:album}}\t{{mpris:length}}\t{{mpris:artUrl}}",
+        ]).splitlines()
+        entries = []
+        for line in rows:
+            parts = (line.split("\t") + [""] * 7)[:7]
+            if parts[0]:
+                entries.append(parts)
+        chosen = next((entry for entry in entries if entry[1] == "Playing"), None)
+        if chosen is None and self._player:
+            chosen = next((entry for entry in entries if entry[0] == self._player), None)
+        if chosen is None and entries:
+            chosen = entries[0]
+
+        active = None
+        if chosen is not None:
+            name, status, title, artist, album, length, art = chosen
+            self._player = name
+            try:
+                duration = float(length) / 1_000_000.0
+            except ValueError:
+                duration = 0.0
+            position_text = self._playerctl(["-p", name, "position"])
+            try:
+                position = float(position_text) if position_text else None
+            except ValueError:
+                position = None
+            if title or artist or status == "Playing":
+                active = {
+                    "id": name,
+                    "app": name,
+                    "title": title,
+                    "artist": artist,
+                    "album": album,
+                    "status": status or "Stopped",
+                    "positionSec": position,
+                    "durationSec": duration,
+                    "thumb": self._linux_art(art),
+                }
+        self._update_clock(active)
+        if self._stop.is_set():
+            return
+        state = {
+            "active": active,
+            "sessions": [active] if active else [],
+            "at": time.monotonic(),
+        }
+        self._state = state
+        self.updated.emit(state)
+
+    @staticmethod
+    def _linux_art(url: str) -> str | None:
+        if not url.startswith("file://"):
+            return None
+        raw = unquote(url[7:])
+        if raw.startswith("localhost/"):
+            raw = raw[len("localhost"):]
+        path = Path(raw)
+        return str(path) if path.is_file() else None
+
+    def _linux_action(self, name: str) -> None:
+        command = {"playpause": "play-pause", "next": "next", "prev": "previous"}.get(name)
+        if not command:
+            return
+        attempts = []
+        if self._player:
+            attempts.append(["playerctl", "-p", self._player, command])
+        attempts.append(["playerctl", command])
+        for args in attempts:
+            try:
+                result = subprocess.run(
+                    args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=2,
+                )
+            except Exception:
+                continue
+            if result.returncode == 0:
+                return
 
     def _run(self) -> None:
         backoff = 1.0
@@ -178,9 +293,17 @@ class MediaProvider(QObject):
             self._clock_rate = 0.0
             return
         key = (active.get("id"), active.get("title"))
-        reported = float(active.get("positionSec") or 0.0)
         playing = active.get("status") == "Playing"
         rate = 1.0 if playing else 0.0
+        raw = active.get("positionSec")
+        if raw is None:
+            if key != self._clock_id:
+                self._clock_id = key
+                self._clock_pos = 0.0
+            self._clock_at = now
+            self._clock_rate = rate
+            return
+        reported = float(raw)
         if key != self._clock_id:
             self._clock_id = key
             self._clock_pos = reported

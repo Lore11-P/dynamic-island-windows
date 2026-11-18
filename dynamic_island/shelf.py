@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import shutil
@@ -11,19 +10,15 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from . import config
+from . import config, platform
 
 SHELF_TMP = Path(tempfile.gettempdir()) / "DynamicIsland" / "Shelf"
 BOOT_MARKER = config.DATA_DIR / "shelf_boot.json"
 
 
 def _boot_time() -> float:
-    """Approximate epoch seconds of the last Windows boot."""
-    try:
-        ticks = ctypes.windll.kernel32.GetTickCount64()
-        return time.time() - float(ticks) / 1000.0
-    except Exception:
-        return 0.0
+    """Approximate epoch seconds of the last boot."""
+    return platform.boot_time()
 
 
 def _clear_dir(path: Path) -> None:
@@ -45,6 +40,7 @@ def prepare_temp_shelf() -> None:
     """Keep dropped files for the current boot only."""
     try:
         SHELF_TMP.mkdir(parents=True, exist_ok=True)
+        os.chmod(SHELF_TMP, 0o700)
     except OSError:
         return
     boot = _boot_time()
@@ -54,7 +50,7 @@ def prepare_temp_shelf() -> None:
         previous = float(raw.get("boot") or 0.0)
     except Exception:
         previous = 0.0
-    if previous and boot and abs(boot - previous) > 60.0:
+    if boot and (not previous or abs(boot - previous) > 60.0):
         _clear_dir(SHELF_TMP)
     try:
         config.ensure_data_dir()

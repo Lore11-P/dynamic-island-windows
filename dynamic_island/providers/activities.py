@@ -7,13 +7,19 @@ import re
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-DB_PATH = os.environ.get("OPENCODE_DB", r"C:\Users\utente\.local\share\opencode\opencode.db")
-LOG_DIR = os.environ.get("OPENCODE_LOG_DIR", r"C:\Users\utente\.local\share\opencode\log")
-MODELS_JSON = os.environ.get("OPENCODE_MODELS_JSON",
-                             os.path.expanduser(r"~\.cache\opencode\models.json"))
+DB_PATH = os.environ.get(
+    "OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db")
+)
+LOG_DIR = os.environ.get(
+    "OPENCODE_LOG_DIR", os.path.expanduser("~/.local/share/opencode/log")
+)
+MODELS_JSON = os.environ.get(
+    "OPENCODE_MODELS_JSON", os.path.expanduser("~/.cache/opencode/models.json")
+)
 
 MAX_SESSIONS = 12
 PARTS_PER_SESSION = 8
@@ -105,6 +111,16 @@ def _model_name(session_model, fallback_mid=None, provider=None):
 
 
 def _opencode_process_count():
+    from .. import platform
+    if not platform.IS_WINDOWS:
+        try:
+            import psutil
+            return sum(
+                1 for proc in psutil.process_iter(["name"])
+                if "opencode" in (proc.info.get("name") or "").lower()
+            )
+        except Exception:
+            return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -190,7 +206,7 @@ def _log_signals():
 
 
 def _connect_readonly():
-    uri = "file:///" + DB_PATH.replace("\\", "/") + "?mode=ro"
+    uri = Path(DB_PATH).as_uri() + "?mode=ro"
     con = sqlite3.connect(uri, uri=True, timeout=2.0)
     con.execute("PRAGMA query_only=1")
     con.execute("PRAGMA busy_timeout=2000")

@@ -12,7 +12,9 @@ from xml.sax.saxutils import escape
 
 from PySide6.QtCore import QObject, Signal
 
-CREATE_NO_WINDOW = 0x08000000
+from . import platform
+
+CREATE_NO_WINDOW = platform.CREATE_NO_WINDOW
 
 IMAGE_EXTS = {
     "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "svg",
@@ -121,6 +123,8 @@ def _find_blender() -> Path | None:
     found = _which("blender")
     if found:
         return found
+    if not platform.IS_WINDOWS:
+        return None
     base = Path(r"C:\Program Files\Blender Foundation")
     if base.is_dir():
         candidates = sorted(base.glob("Blender */blender.exe"), reverse=True)
@@ -133,6 +137,8 @@ def _find_sevenzip() -> Path | None:
     found = _which("7z", "7za")
     if found:
         return found
+    if not platform.IS_WINDOWS:
+        return None
     candidate = Path(r"C:\Program Files\7-Zip\7z.exe")
     return candidate if candidate.exists() else None
 
@@ -141,14 +147,18 @@ def _find_rar() -> Path | None:
     found = _which("rar")
     if found:
         return found
+    if not platform.IS_WINDOWS:
+        return None
     candidate = Path(r"C:\Program Files\WinRAR\rar.exe")
     return candidate if candidate.exists() else None
 
 
 def _find_soffice() -> Path | None:
-    found = _which("soffice")
+    found = _which("soffice", "libreoffice")
     if found:
         return found
+    if not platform.IS_WINDOWS:
+        return None
     candidates = [
         Path(r"C:\Program Files\LibreOffice\program\soffice.exe"),
         Path(r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"),
@@ -492,6 +502,8 @@ def _text_to_pdf(text: str, out: Path) -> None:
 
     family = "Helvetica"
     font_path = Path(r"C:\Windows\Fonts\segoeui.ttf")
+    if not font_path.exists():
+        font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
     if font_path.exists():
         try:
             pdfmetrics.registerFont(TTFont("SegoeUI", str(font_path)))

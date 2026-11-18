@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -10,9 +11,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import config
+from .. import config, platform
 
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = platform.CREATE_NO_WINDOW
 PS = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 STOP_FILE = Path(tempfile.gettempdir()) / "dynamic_island_bt_stop"
 
@@ -34,6 +35,10 @@ class BluetoothProvider(QObject):
         self._log = fn
 
     def start(self) -> None:
+        if platform.IS_LINUX:
+            self._thread = threading.Thread(target=self._run_linux, name="bluetoothctl", daemon=True)
+            self._thread.start()
+            return
         if not (config.SCRIPTS_DIR / "bluetooth_bridge.ps1").exists():
             self._log("bluetooth: bridge script missing")
             return
@@ -66,6 +71,73 @@ class BluetoothProvider(QObject):
 
     def state(self) -> dict:
         return self._state
+
+    # ------------------------------------------------------------- linux
+    def _run_linux(self) -> None:
+        if shutil.which("bluetoothctl") is None:
+            self._log("bluetooth: bluetoothctl non trovato")
+            return
+        interval = max(2.0, float(self._cfg.get("bluetooth_poll_ms", 5000)) / 1000.0)
+        while not self._stop.is_set():
+            try:
+                self._poll_bluetoothctl()
+            except Exception as exc:
+                self._log(f"bluetooth error: {exc}")
+            self._stop.wait(interval)
+
+    def _bluetoothctl(self, args: list[str]) -> str:
+        try:
+            result = subprocess.run(
+                ["bluetoothctl", "--timeout", "2", *args],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=6,
+            )
+        except Exception:
+            return ""
+        return result.stdout
+
+    def _device_macs(self, args: list[str]) -> set[str]:
+        macs: set[str] = set()
+        for line in self._bluetoothctl(args).splitlines():
+            parts = line.strip().split(" ", 2)
+            if len(parts) >= 3 and parts[0] == "Device":
+                macs.add(parts[1])
+        return macs
+
+    def _poll_bluetoothctl(self) -> None:
+        show = self._bluetoothctl(["show"])
+        if "Powered:" in show:
+            radio = "On" if "Powered: yes" in show else "Off"
+        else:
+            radio = "Unknown"
+        connected_macs = self._device_macs(["devices", "Connected"])
+        paired_macs = self._device_macs(["devices", "Paired"])
+        devices: list[dict] = []
+        for line in self._bluetoothctl(["devices"]).splitlines():
+            parts = line.strip().split(" ", 2)
+            if len(parts) < 3 or parts[0] != "Device":
+                continue
+            address, name = parts[1].strip(), parts[2].strip()
+            if not address or not name:
+                continue
+            connected = address in connected_macs
+            paired = address in paired_macs
+            if not connected and not paired:
+                continue
+            devices.append({
+                "id": address,
+                "name": name,
+                "address": address,
+                "connected": connected,
+                "paired": paired,
+                "status": "Connected" if connected else "Disconnected",
+                "category": "Bluetooth",
+            })
+        devices.sort(key=lambda d: (not d["connected"], d["name"].lower()))
+        if self._stop.is_set():
+            return
+        self._state = {"devices": devices, "radio": radio, "at": time.monotonic()}
+        self.updated.emit(self._state)
 
     def _run(self) -> None:
         backoff = 1.0

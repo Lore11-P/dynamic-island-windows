@@ -14,7 +14,7 @@ from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import autostart, config, theme
+from . import autostart, config, platform, theme
 from .bridge import DownloadBridge
 from .providers.hub import Hub
 from .ui.island import Island
@@ -69,12 +69,7 @@ def _tray_icon() -> QIcon:
 
 
 def _fullscreen_state() -> int:
-    try:
-        value = ctypes.c_int(0)
-        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(value))
-        return int(value.value)
-    except Exception:
-        return 5
+    return 3 if platform.fullscreen_active() else 5
 
 
 def main() -> None:
@@ -82,6 +77,8 @@ def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     demo = "--demo" in sys.argv[1:]
 
+    if platform.IS_LINUX and os.environ.get("DISPLAY"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
     app = QApplication(sys.argv)
     app.setApplicationName(config.APP_NAME)
     app.setApplicationDisplayName(config.APP_NAME)
@@ -91,7 +88,7 @@ def main() -> None:
     sock.connectToServer(SERVER_NAME)
     if sock.waitForConnected(250):
         try:
-            sock.write(b"show")
+            sock.write(b"quit" if "--quit" in sys.argv[1:] else b"show")
             sock.flush()
             sock.waitForBytesWritten(300)
         except Exception:
@@ -178,6 +175,9 @@ def main() -> None:
             elif data == b"wheel":
                 if island.hub.files:
                     island._open_convert_wheel(island.hub.files[0]["path"])
+            elif data == b"quit":
+                app.quit()
+                return
             else:
                 toggle_island()
             conn.disconnectFromServer()
@@ -193,6 +193,8 @@ def main() -> None:
 
     tray = QSystemTrayIcon(_tray_icon(), app)
     tray.setToolTip(config.APP_NAME + " \u00b7 cursore in alto al centro per mostrarla")
+    if platform.IS_LINUX and not QSystemTrayIcon.isSystemTrayAvailable():
+        _log("tray non disponibile: usa il menu col tasto destro sull'isola")
     menu = QMenu()
 
     act_toggle = menu.addAction("Mostra / Nascondi")
@@ -232,6 +234,7 @@ def main() -> None:
     act_fs = menu.addAction("Nascondi a schermo intero")
     act_fs.setCheckable(True)
     act_fs.setChecked(bool(cfg.get("hide_fullscreen", True)))
+    act_fs.setEnabled(platform.IS_WINDOWS)
     act_fs.toggled.connect(lambda v: (cfg.__setitem__("hide_fullscreen", bool(v)),
                                       config.save_config(cfg)))
 
@@ -288,17 +291,26 @@ def main() -> None:
     }))
 
     def open_extension_help() -> None:
-        try:
-            os.startfile(str(EXTENSION_DIR))
-        except Exception:
-            pass
-        try:
-            subprocess.Popen(
-                ["cmd", "/c", "start", "", "chrome", "chrome://extensions"],
-                creationflags=0x08000000,
-            )
-        except Exception:
-            pass
+        platform.open_path(str(EXTENSION_DIR))
+        if platform.IS_WINDOWS:
+            try:
+                subprocess.Popen(
+                    ["cmd", "/c", "start", "", "chrome", "chrome://extensions"],
+                    creationflags=platform.CREATE_NO_WINDOW,
+                )
+            except Exception:
+                pass
+        else:
+            for browser in ("google-chrome", "chromium", "microsoft-edge", "brave-browser"):
+                try:
+                    subprocess.Popen(
+                        [browser, "chrome://extensions"],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    break
+                except Exception:
+                    continue
         tray.showMessage(
             "Estensione Chrome",
             "Attiva Modalit\u00e0 sviluppatore, scegli \u201cCarica estensione non "
@@ -309,6 +321,12 @@ def main() -> None:
     act_ext.triggered.connect(open_extension_help)
 
     def enable_cpu_temp() -> None:
+        if platform.IS_LINUX:
+            tray.showMessage(
+                "Temperatura CPU",
+                "Su Linux la temperatura viene letta automaticamente da /sys.",
+            )
+            return
         script = Path(__file__).resolve().parent.parent / "scripts" / "setup_cpu_temp.ps1"
         if not script.exists():
             tray.showMessage("Temperatura CPU", "Script di configurazione non trovato.")
@@ -363,6 +381,11 @@ def main() -> None:
             hub.stop()
         except Exception:
             pass
+        if platform.IS_LINUX:
+            try:
+                hub.shelf.cleanup_temp()
+            except Exception:
+                pass
         if bridge is not None:
             try:
                 bridge.stop()

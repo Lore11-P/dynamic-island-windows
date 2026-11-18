@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from .. import platform
+
 _PAIR_RE = re.compile(r'"([^"]+)"\s+"([^"]*)"')
 _PATH_RE = re.compile(r'"path"\s+"([^"]+)"')
 STALE_DOWNLOAD_S = 10 * 60
@@ -18,17 +20,16 @@ def _find_steam() -> Path | None:
     candidates: list[Path] = []
     if env:
         candidates.append(Path(env))
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-            value, _ = winreg.QueryValueEx(key, "SteamPath")
-            if value:
-                candidates.append(Path(value))
-    except Exception:
-        pass
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-        if base:
-            candidates.append(Path(base) / "Steam")
+    if platform.IS_WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                value, _ = winreg.QueryValueEx(key, "SteamPath")
+                if value:
+                    candidates.append(Path(value))
+        except Exception:
+            pass
+    candidates.extend(platform.steam_roots())
     for c in candidates:
         try:
             if (c / "steamapps").is_dir():
@@ -72,12 +73,19 @@ def _parse_acf(path: Path) -> dict[str, str]:
 
 
 def _libraries(root: Path) -> list[Path]:
-    libs = [root]
+    try:
+        libs = [root.resolve()]
+    except OSError:
+        libs = [root]
     vdf = root / "steamapps" / "libraryfolders.vdf"
     try:
         text = vdf.read_text(encoding="utf-8", errors="replace")
         for raw in _PATH_RE.findall(text):
             p = Path(raw.replace("\\\\", "\\"))
+            try:
+                p = p.resolve()
+            except OSError:
+                pass
             if p not in libs:
                 libs.append(p)
     except OSError:
@@ -175,6 +183,7 @@ class SteamProvider(QObject):
                     except OSError:
                         pass
 
+                folder = apps / "common" / (data.get("installdir") or name)
                 active = total > 0 and downloaded < total and (
                     bool(state & 2) or downloading_dir.is_dir() or bool(state & 8)
                 )
@@ -188,7 +197,7 @@ class SteamProvider(QObject):
                             "kind": "steam",
                             "name": name,
                             "appid": appid,
-                            "path": str(apps / "common" / name),
+                            "path": str(folder),
                             "bytes": downloaded,
                         })
                     continue
@@ -208,7 +217,7 @@ class SteamProvider(QObject):
                     "kind": "steam",
                     "appid": appid,
                     "name": name,
-                    "path": str(apps / "common" / name),
+                    "path": str(folder),
                     "downloaded": downloaded,
                     "total": total,
                     "speed": speed,

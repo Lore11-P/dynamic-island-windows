@@ -6,25 +6,21 @@ import subprocess
 import tempfile
 import threading
 import time
-import winreg
 from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QObject, Signal
 
-CREATE_NO_WINDOW = 0x08000000
+from .. import platform
+
+CREATE_NO_WINDOW = platform.CREATE_NO_WINDOW
 TEMP_FILE = Path(tempfile.gettempdir()) / "DynamicIsland" / "cpu_temp.txt"
 TEMP_MAX_AGE = 15.0
 
 
 def _short_cpu_name() -> str:
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-        ) as key:
-            name = str(winreg.QueryValueEx(key, "ProcessorNameString")[0])
-    except Exception:
+    name = platform.cpu_name()
+    if not name:
         return ""
     name = re.sub(r"\s+", " ", name).strip()
     name = re.sub(r"^(AMD|Intel|Intel\(R\))\s+", "", name)
@@ -77,7 +73,8 @@ class SystemProvider(QObject):
             gpu, gpu_temp, gpu_mem = self._nvidia()
         disk = None
         try:
-            disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+            root = ("C:\\" if platform.IS_WINDOWS else "/")
+            disk = psutil.disk_usage(root)
         except Exception:
             disk = None
         try:
@@ -135,6 +132,8 @@ class SystemProvider(QObject):
             return None, None, None
 
     def _cpu_temp(self) -> float | None:
+        if platform.IS_LINUX:
+            return self._linux_cpu_temp()
         try:
             stat = TEMP_FILE.stat()
         except OSError:
@@ -148,3 +147,39 @@ class SystemProvider(QObject):
         if 0.0 < value < 130.0:
             return value
         return None
+
+    @staticmethod
+    def _linux_cpu_temp() -> float | None:
+        cpu_keys = ("coretemp", "k10temp", "zenpower", "cpu", "soc", "k8temp", "x86_pkg")
+        best: float | None = None
+
+        def read_inputs(directory: Path) -> None:
+            nonlocal best
+            for sensor in directory.glob("temp*_input"):
+                try:
+                    value = float(sensor.read_text(encoding="utf-8").strip()) / 1000.0
+                except (OSError, ValueError):
+                    continue
+                if 5.0 < value < 130.0 and (best is None or value > best):
+                    best = value
+
+        for hwmon in Path("/sys/class/hwmon").glob("hwmon*"):
+            try:
+                label = (hwmon / "name").read_text(encoding="utf-8").strip().lower()
+            except OSError:
+                continue
+            if any(key in label.replace("-", "_") for key in cpu_keys):
+                read_inputs(hwmon)
+        if best is not None:
+            return best
+        for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+            try:
+                label = (zone / "type").read_text(encoding="utf-8").strip().lower()
+                if not any(key in label for key in (*cpu_keys, "acpitz", "package")):
+                    continue
+                value = float((zone / "temp").read_text(encoding="utf-8").strip()) / 1000.0
+            except (OSError, ValueError):
+                continue
+            if 5.0 < value < 130.0 and (best is None or value > best):
+                best = value
+        return best

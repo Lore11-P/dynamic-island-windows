@@ -4,3 +4,9 @@ __pycache__/
 *.log
 config.json
 files.json
+extension.pem
+extension.crx
+.pytest_cache/
+build/
+dist/
+*.egg-info/

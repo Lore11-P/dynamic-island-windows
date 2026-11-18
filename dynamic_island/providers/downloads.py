@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from .. import platform
+
 PARTIAL_SUFFIXES = (
     ".crdownload", ".part", ".download", ".opdownload", ".partial",
     ".aria2", ".!ut", ".filepart", ".td", ".tmp",
@@ -30,7 +32,7 @@ class DownloadsProvider(QObject):
     def __init__(self, cfg: dict, downloads_dir: Path | None = None):
         super().__init__()
         self._cfg = cfg
-        self._dir = Path(downloads_dir or (Path.home() / "Downloads"))
+        self._dir = Path(downloads_dir or platform.downloads_dir())
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._prev: dict[str, tuple[int, float]] = {}
@@ -251,12 +253,7 @@ class DownloadsProvider(QObject):
         return False
 
     def _browser_downloads(self, now: float) -> tuple[list[dict], set[str]]:
-        local = Path(os.environ.get("LOCALAPPDATA") or Path.home())
-        roots = [
-            local / "Google" / "Chrome" / "User Data",
-            local / "Microsoft" / "Edge" / "User Data",
-            local / "BraveSoftware" / "Brave-Browser" / "User Data",
-        ]
+        roots = platform.browser_roots()
         items: list[dict] = []
         current: set[str] = set()
         keys: set[str] = set()
