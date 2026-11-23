@@ -15,6 +15,12 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   download di Chrome / Edge / Brave con percentuale, MB scaricati, totale e velocità.
 - **Agenti** — sessioni OpenCode attive e subagenti, con attività corrente, todo e
   tempo trascorso.
+- **Mappa del lavoro** — una mappa radiale della chat scelta, OpenCode, Claude
+  Code, Codex o Cursor: stazioni per tu, modello, file, terminale, rete, agenti,
+  skill e memoria, con impulsi, rotta recente, feed e anello del contesto. Si apre
+  da «Mappa del lavoro» sotto il calendario, dal menu della tray o con
+  `python -m dynamic_island --map`; nella mappa si sceglie la chat, si filtra per
+  sorgente, oppure «Automatica» segue l'ultima chat attiva.
 - **File** — trascini un file sull'isola e resta lì: anteprima, dimensione,
   apertura, rimozione e trascinamento fuori verso Explorer.
 - **Conversione file** — ruota radiale per scegliere il formato: immagini, documenti
@@ -27,8 +33,7 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
 - **Ora e calendario** — orologio, data in italiano e mini calendario del mese con
   oggi evidenziato, più il tempo di attività del PC.
 - **Sistema** — uso di CPU, GPU e RAM, spazio libero del disco di sistema e
-  temperatura GPU e (opzionale su Windows) CPU.
-- **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
+  temperatura GPU e (opzionale su Windows) CPU.- **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
 - **Animazioni** — molle smorzate, timer preciso a 8 ms, fade morbidi; passando il
   cursore compaiono solo le icone delle attività in corso, il pannello completo si
   apre al click.
@@ -176,6 +181,13 @@ Il pannello si apre **in orizzontale**, su tre colonne: a sinistra ora, data,
 calendario e file; al centro musica, download e agenti; a destra sistema,
 OpenCode e Bluetooth. Non allunga l'isola verso il basso.
 
+La **mappa del lavoro** si apre dal link sotto il calendario, dal menu della tray
+o con `python -m dynamic_island --map`. È una vista a pannello intero: la colonna
+destra elenca le chat recenti di OpenCode, Claude Code, Codex e Cursor; il chip
+«Tutte» cicla il filtro per sorgente. Clicca una chat per fissarla oppure
+«Automatica» per seguire l'ultima chat attiva. «Indietro» torna al pannello
+normale; la scelta resta anche dopo un riavvio.
+
 Dal menu dell'icona nella tray:
 
 - Mostra / Nascondi
@@ -243,6 +255,9 @@ modificato dal menu della tray; si può anche modificare a mano.
 | `show_steam` | `true` | Mostra gli aggiornamenti Steam |
 | `show_agents` | `true` | Mostra gli agenti OpenCode |
 | `show_external_agents` | `true` | Mostra agenti esterni (Claude Code, Codex…) |
+| `show_workmap` | `true` | Mostra la mappa del lavoro OpenCode |
+| `workmap_session` | `""` | Chat mostrata dalla mappa (OpenCode/Claude/Codex/Cursor); vuoto = automatica |
+| `workmap_poll_ms` | `1500` | Ogni quanto la mappa rilegge la chat |
 | `show_bluetooth` | `true` | Mostra il Bluetooth |
 | `show_opencode` | `true` | Mostra i limiti OpenCode Go |
 | `show_system` | `true` | Mostra CPU, GPU e RAM |
@@ -285,6 +300,7 @@ dynamic_island/
     steam.py          manifest Steam
     agents.py         sessioni OpenCode
     external_agents.py agenti esterni
+    workmap.py        mappa del lavoro della chat OpenCode scelta
     bluetooth.py      dispositivi Bluetooth
     opencode_usage.py limiti OpenCode Go
     system.py         CPU, GPU, RAM e temperature
@@ -311,11 +327,20 @@ docs/preview.png      anteprima
   click: meglio X11.
 - L'API dei limiti OpenCode è marcata *experimental*: se cambia, la sezione sparisce
   senza rompere il resto.
+- La mappa del lavoro legge i dati locali di OpenCode (`session_v2`), Claude Code
+  (`~/.claude/projects`), Codex (`~/.codex/sessions`) e Cursor
+  (`state.vscdb`): le chat recenti sono le prime 9-12 per sorgente, e le conte dei
+  tool coprono fino a 2000 chiamate recenti della chat scelta. Con un database
+  OpenCode v1 la mappa OpenCode resta vuota e le altre sorgenti funzionano come
+  prima.
 
 ## Privacy
 
 Tutto gira in locale. L'unica rete è `nvidia-smi` (locale) e la chiamata al servizio
 OpenCode già in esecuzione su `127.0.0.1`; il bridge ascolta solo su `127.0.0.1:8765`.
+La mappa del lavoro legge in sola lettura i dati locali di OpenCode, Claude Code,
+Codex e Cursor e mostra solo nomi di tool, code di percorso, host e prime righe dei
+comandi: non copia il testo dei messaggi né il contenuto dei file.
 
 ## Licenza
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import theme
+from .. import config, theme
 from ..convert import ConversionManager
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
@@ -16,6 +16,7 @@ from .media import MediaProvider
 from .opencode_usage import OpenCodeUsageProvider
 from .steam import SteamProvider
 from .system import SystemProvider
+from .workmap import WorkMapProvider
 
 
 class Hub(QObject):
@@ -31,6 +32,9 @@ class Hub(QObject):
         self.downloads: list[dict] = []
         self.agents: list[dict] = []
         self.opencode_usage: dict | None = None
+        self.workmap: dict | None = None
+        self.workmap_sessions: list[dict] = []
+        self.workmap_session = str(cfg.get("workmap_session") or "")
         self.system: dict | None = None
         self.shelf = FileShelf(int(cfg.get("max_files", 20)))
         self.files = self.shelf.items()
@@ -60,6 +64,7 @@ class Hub(QObject):
         self.bluetooth_provider: BluetoothProvider | None = None
         self.opencode_provider: OpenCodeUsageProvider | None = None
         self.system_provider: SystemProvider | None = None
+        self.workmap_provider: WorkMapProvider | None = None
 
         if demo:
             self._load_demo()
@@ -92,6 +97,11 @@ class Hub(QObject):
             self.external_provider = ExternalAgentsProvider(cfg)
             self.external_provider.updated.connect(self._on_external)
             self._providers.append(self.external_provider)
+
+        if cfg.get("show_workmap", True):
+            self.workmap_provider = WorkMapProvider(cfg, self.workmap_session)
+            self.workmap_provider.updated.connect(self._on_workmap)
+            self._providers.append(self.workmap_provider)
 
         if cfg.get("show_bluetooth", True):
             self.bluetooth_provider = BluetoothProvider(cfg)
@@ -206,6 +216,22 @@ class Hub(QObject):
         if data == self.opencode_usage:
             return
         self.opencode_usage = data
+        self.changed.emit()
+
+    def _on_workmap(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else {}
+        board = data.get("map")
+        self.workmap = board if isinstance(board, dict) else None
+        self.workmap_sessions = data.get("sessions") or []
+        self.workmap_session = data.get("selected") or ""
+        self.changed.emit()
+
+    def select_workmap_session(self, sid: str) -> None:
+        self.workmap_session = sid or ""
+        self.cfg["workmap_session"] = self.workmap_session
+        config.save_config(self.cfg)
+        if self.workmap_provider is not None:
+            self.workmap_provider.select(self.workmap_session)
         self.changed.emit()
 
     def _on_system(self, payload) -> None:

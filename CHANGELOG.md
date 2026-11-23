@@ -15,6 +15,13 @@
 - **Ora, data e calendario** — orologio, data in italiano, mini calendario del
   mese con oggi evidenziato e tempo di attività del PC.
 - **Disco** — spazio libero e totale del disco di sistema nella sezione Sistema.
+- **Mappa del lavoro** — una vista a pannello intero con la mappa radiale della
+  chat scelta (stazioni, impulsi, rotta, feed, contesto) e l'elenco delle chat
+  recenti di OpenCode, Claude Code, Codex e Cursor, con filtro per sorgente.
+  «Automatica» segue l'ultima chat attiva. La mappa legge solo nomi di tool, code
+  di percorso, host e prime righe dei comandi, mai il testo dei messaggi. Si apre
+  dal link sotto il calendario, dal menu della tray o con
+  `python -m dynamic_island --map`.
 
 ### Minor changes
 

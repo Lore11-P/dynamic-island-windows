@@ -88,7 +88,13 @@ def main() -> None:
     sock.connectToServer(SERVER_NAME)
     if sock.waitForConnected(250):
         try:
-            sock.write(b"quit" if "--quit" in sys.argv[1:] else b"show")
+            if "--quit" in sys.argv[1:]:
+                command = b"quit"
+            elif "--map" in sys.argv[1:]:
+                command = b"map"
+            else:
+                command = b"show"
+            sock.write(command)
             sock.flush()
             sock.waitForBytesWritten(300)
         except Exception:
@@ -144,6 +150,17 @@ def main() -> None:
         state["fs_hidden"] = False
         island.hide_by_user()
 
+    def open_map() -> None:
+        if island._focus_mode:
+            tray.showMessage("Concentrazione attiva",
+                             "L'isola resta nascosta. Disattivala dal menu della tray.")
+            return
+        show_island()
+        island._map_view = True
+        island._expanded = True
+        island._pinned = True
+        island.update()
+
     def toggle_island() -> None:
         if island.isVisible() and state["intent"]:
             hide_island()
@@ -170,6 +187,8 @@ def main() -> None:
                 island._expanded = False
                 island._pinned = False
                 island.update()
+            elif data == b"map":
+                open_map()
             elif data == b"focus":
                 island.set_focus_mode(not island._focus_mode)
             elif data == b"wheel":
@@ -209,6 +228,9 @@ def main() -> None:
 
     act_expand = menu.addAction("Espandi / Comprimi")
     act_expand.triggered.connect(toggle_expand)
+
+    act_map = menu.addAction("Mappa del lavoro")
+    act_map.triggered.connect(open_map)
 
     act_focus = menu.addAction("Modalit\u00e0 concentrazione")
     act_focus.setCheckable(True)

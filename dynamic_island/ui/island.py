@@ -34,6 +34,15 @@ DAYS_IT = ("luned\u00ec", "marted\u00ec", "mercoled\u00ec", "gioved\u00ec",
            "venerd\u00ec", "sabato", "domenica")
 WEEK_IT = ("L", "M", "M", "G", "V", "S", "D")
 
+MAP_SOURCES = ("", "opencode", "claude", "codex", "cursor")
+MAP_SOURCE_LABELS = {
+    "": "Tutte",
+    "opencode": "OpenCode",
+    "claude": "Claude",
+    "codex": "Codex",
+    "cursor": "Cursor",
+}
+
 WM_NCHITTEST = 0x0084
 HTTRANSPARENT = -1
 
@@ -97,6 +106,12 @@ class Island(QWidget):
         self._notification: dict | None = None
         self._notif_start = 0.0
         self._notif_dur = 3.0
+
+        self._map_view = False
+        self._map_source = ""
+        self._map_seen: dict[str, str] = {}
+        self._map_session_id: str | None = None
+        self._map_pulses: list[dict] = []
 
         self._last_touch = time.monotonic()
         self._hidden_auto = False
@@ -168,7 +183,51 @@ class Island(QWidget):
             self._prev_mode = self._mode
             self._mode = mode
             self.fade.snap(0.0)
+        self._track_map()
         self.update()
+
+    def _track_map(self) -> None:
+        board = self.hub.workmap
+        if not isinstance(board, dict):
+            self._map_session_id = None
+            self._map_seen = {}
+            return
+        session = board.get("session") or {}
+        sid = session.get("id")
+        entries = board.get("entries") or []
+        if sid != self._map_session_id:
+            self._map_session_id = sid
+            self._map_seen = {e.get("id"): e.get("status") for e in entries if e.get("id")}
+            self._map_pulses = []
+            return
+        now = time.monotonic()
+        wall = time.time() * 1000.0
+        for entry in entries:
+            eid = entry.get("id")
+            status = entry.get("status")
+            if not eid:
+                continue
+            prev = self._map_seen.get(eid)
+            if prev in ("running", "pending") and status in ("done", "error"):
+                self._map_pulses.append({
+                    "station": entry.get("station"), "t0": now,
+                    "back": True, "err": status == "error",
+                })
+            elif prev is None and status in ("running", "pending"):
+                self._map_pulses.append({
+                    "station": entry.get("station"), "t0": now,
+                    "back": False, "err": False,
+                })
+            elif prev is None and status in ("done", "error"):
+                age = wall - float(entry.get("time_ms") or 0)
+                if 0 <= age < 8000:
+                    self._map_pulses.append({
+                        "station": entry.get("station"), "t0": now,
+                        "back": False, "err": status == "error",
+                    })
+            self._map_seen[eid] = status
+        if len(self._map_pulses) > 18:
+            self._map_pulses = self._map_pulses[-18:]
 
     def _derive_mode(self) -> str:
         if self.hub.media:
@@ -349,6 +408,8 @@ class Island(QWidget):
         return max(5, math.ceil((offset + days) / 7.0))
 
     def _layout(self):
+        if self._map_view:
+            return self._layout_map()
         pad = 28.0
         gap = 16.0
         top = 16.0
@@ -368,6 +429,8 @@ class Island(QWidget):
             y += cal_h + 4.0
             rows.append(("uptime", y, 16.0, None))
             y += 16.0
+            rows.append(("map_link", y, 22.0, None))
+            y += 22.0 + 4.0
             files = self.hub.files
             if files:
                 y += 14.0
@@ -459,6 +522,22 @@ class Island(QWidget):
             x += width + gap
         total_w = x - gap + pad
         return blocks, max_y + 16.0, total_w
+
+    def _layout_map(self):
+        pad = 28.0
+        top = 16.0
+        left_w = 600.0
+        right_w = 352.0
+        gap = 16.0
+        right_x = pad + left_w + gap
+        blocks = [
+            ("map_header", QRectF(pad, top, left_w, 26.0)),
+            ("map_canvas", QRectF(pad, top + 30.0, left_w, 300.0)),
+            ("map_feed", QRectF(pad, top + 338.0, left_w, 112.0)),
+            ("map_chats_header", QRectF(right_x, top, right_w, 26.0)),
+            ("map_chats", QRectF(right_x, top + 30.0, right_w, 400.0)),
+        ]
+        return blocks, 506.0, pad + left_w + gap + right_w + pad
 
     def _opencode_rows(self, usage: dict) -> tuple[list[tuple[str, float, bool]], str]:
         go = usage.get("go") if isinstance(usage, dict) else None
@@ -923,6 +1002,10 @@ class Island(QWidget):
         mouse = self._mouse - origin
         p.save()
         p.translate(origin)
+        if self._map_view:
+            self._paint_workmap(p, pill, mouse, origin)
+            p.restore()
+            return
         for block in blocks:
             kind = block[0]
             if kind == "media":
@@ -935,6 +1018,8 @@ class Island(QWidget):
                 self._paint_calendar(p, block[1])
             elif kind == "uptime":
                 self._paint_uptime(p, block[1])
+            elif kind == "map_link":
+                self._paint_map_link(p, block[1], origin, mouse)
             elif kind == "sys_disk":
                 self._paint_sys_disk(p, block[1], block[2])
             elif kind == "dl_header":
@@ -1224,6 +1309,311 @@ class Island(QWidget):
             path = item.get("directory") or ""
             if path:
                 self._row_hits.append((row.translated(origin), f"dir:{path}"))
+
+    # ------------------------------------------------------------- work map
+    def _paint_map_link(self, p: QPainter, rect: QRectF, origin: QPointF,
+                        mouse: QPointF) -> None:
+        if rect.contains(mouse):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.ROW_HOVER)
+            p.drawRoundedRect(rect.adjusted(-8, 0, 8, 0), 7.0, 7.0)
+        self._text(p, QRectF(rect.left(), rect.top(), rect.width() - 18.0, rect.height()),
+                   "Mappa del lavoro", self._f(11.5, 500), theme.TEXT2)
+        cx = rect.right() - 7.0
+        cy = rect.center().y()
+        p.setPen(QPen(theme.TEXT3, 1.5))
+        p.drawLine(QPointF(cx - 2.0, cy - 4.0), QPointF(cx + 2.0, cy))
+        p.drawLine(QPointF(cx + 2.0, cy), QPointF(cx - 2.0, cy + 4.0))
+        self._row_hits.append((rect.translated(origin), "map:open"))
+
+    def _map_positions(self, rect: QRectF):
+        center = QPointF(rect.center().x(), rect.center().y() + 6.0)
+        radius = max(60.0, min(rect.width() / 2.0 - 90.0, rect.height() / 2.0 - 45.0))
+        board = self.hub.workmap or {}
+        stations = board.get("stations") or []
+        positions = {}
+        count = max(1, len(stations))
+        for index, station in enumerate(stations):
+            angle = -math.pi / 2.0 + index * 2.0 * math.pi / count
+            positions[station.get("id")] = QPointF(
+                center.x() + math.cos(angle) * radius,
+                center.y() + math.sin(angle) * radius,
+            )
+        return center, positions
+
+    @staticmethod
+    def _short_elapsed(value) -> str:
+        if value is None:
+            return ""
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return ""
+        if value <= 0:
+            return ""
+        if value < 10:
+            return f"{value:.1f}s"
+        return theme.format_elapsed(value)
+
+    def _paint_workmap(self, p: QPainter, pill: QRectF, mouse: QPointF,
+                       origin: QPointF) -> None:
+        blocks = self._layout_map()[0]
+        rects = {block[0]: block[1] for block in blocks}
+        board = self.hub.workmap if isinstance(self.hub.workmap, dict) else {}
+        session = board.get("session") or {}
+        model = session.get("model") or {}
+
+        header = rects["map_header"]
+        self._text(p, QRectF(header.left(), header.top(), 172.0, header.height()),
+                   "Mappa del lavoro", self._f(13, 600), theme.TEXT)
+        title = session.get("title") or "nessuna chat"
+        self._text(p, QRectF(header.left() + 176.0, header.top(), header.width() - 268.0,
+                             header.height()),
+                   "\u00b7 " + title, self._f(10.5), theme.TEXT3, elide=True)
+        back = QRectF(header.right() - 86.0, header.top() + 2.0, 86.0, 22.0)
+        if back.contains(mouse):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.ROW_HOVER)
+            p.drawRoundedRect(back, 7.0, 7.0)
+        self._text(p, back, "\u2039 Indietro", self._f(10.5), theme.TEXT2,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._buttons.append((back.translated(origin), "map:close"))
+
+        canvas = rects["map_canvas"]
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.alpha(theme.TEXT, 4))
+        p.drawRoundedRect(canvas, 14.0, 14.0)
+
+        if not board:
+            self._text(p, canvas.adjusted(20, 0, -20, 0), "Nessuna chat OpenCode",
+                       self._f(12), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignCenter)
+        else:
+            meta = model.get("name") or ""
+            steps = int(board.get("steps") or 0)
+            if steps:
+                meta = f"{meta} \u00b7 {steps} passi" if meta else f"{steps} passi"
+            self._text(p, QRectF(canvas.left() + 12.0, canvas.top() + 6.0,
+                                 canvas.width() - 24.0, 14.0),
+                       meta, self._f(9.5), theme.TEXT3, elide=True)
+            self._paint_map_graph(p, canvas)
+
+        self._paint_map_feed(p, rects["map_feed"], board)
+
+        chats_header = rects["map_chats_header"]
+        self._text(p, chats_header, "Chat", self._f(11, 500), theme.TEXT3)
+        chip = QRectF(chats_header.right() - 96.0, chats_header.top() + 1.0, 96.0, 22.0)
+        if chip.contains(mouse):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.ROW_HOVER)
+            p.drawRoundedRect(chip, 7.0, 7.0)
+        source_label = MAP_SOURCE_LABELS.get(self._map_source, "Tutte")
+        self._text(p, chip, source_label + "  \u203a", self._f(9.5, 500),
+                   theme.ACCENT if self._map_source else theme.TEXT3,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._buttons.append((chip.translated(origin), "mapsource:next"))
+        self._paint_map_chats(p, rects["map_chats"], mouse, origin)
+
+    def _paint_map_graph(self, p: QPainter, rect: QRectF) -> None:
+        board = self.hub.workmap or {}
+        stations = board.get("stations") or []
+        center, positions = self._map_positions(rect)
+        now = time.monotonic()
+
+        p.save()
+        p.setClipRect(rect.adjusted(1, 1, -1, -1))
+
+        for station in stations:
+            pos = positions.get(station.get("id"))
+            if pos is None:
+                continue
+            count = int(station.get("count") or 0)
+            pen = QPen(theme.alpha(theme.TEXT3, 38 + min(count, 10) * 5),
+                       0.7 + min(count, 8) * 0.18, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawLine(center, pos)
+
+        route = [sid for sid in (board.get("route") or []) if sid in positions]
+        for index in range(len(route) - 1):
+            a = positions.get(route[index])
+            b = positions.get(route[index + 1])
+            if a is None or b is None:
+                continue
+            pen = QPen(theme.alpha(theme.ACCENT, 35 + index * 32), 1.4)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawLine(a, b)
+
+        for station in stations:
+            pos = positions.get(station.get("id"))
+            if pos is None:
+                continue
+            count = int(station.get("count") or 0)
+            errors = int(station.get("errors") or 0)
+            active = bool(station.get("active"))
+            color = theme.ACCENT if active else (theme.TEXT2 if count else theme.TEXT3)
+            if active:
+                glow = 17.0 + 2.0 * math.sin(now * 4.0)
+                p.setPen(QPen(theme.alpha(theme.ACCENT, 80), 1.2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(pos, glow, glow)
+            p.setPen(QPen(theme.alpha(color, 150 if active else 80), 1.1))
+            p.setBrush(theme.alpha(color, 30 if active else (12 if count else 4)))
+            p.drawEllipse(pos, 13.0, 13.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.alpha(color, 200))
+            p.drawEllipse(pos, 2.4, 2.4)
+
+            angle = math.atan2(pos.y() - center.y(), pos.x() - center.x())
+            lx = pos.x() + math.cos(angle) * 25.0
+            ly = pos.y() + math.sin(angle) * 25.0
+            text = station.get("label") or ""
+            if count:
+                text = f"{text} {count}"
+            label_color = theme.TEXT if active else (theme.TEXT2 if count else theme.TEXT3)
+            self._text(p, QRectF(lx - 42.0, ly - 8.0, 84.0, 16.0), text,
+                       self._f(9.5, 500 if active else 400), label_color,
+                       align=Qt.AlignmentFlag.AlignCenter)
+            if errors:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.RED)
+                p.drawEllipse(QPointF(pos.x() + 10.0, pos.y() - 10.0), 4.2, 4.2)
+
+        context = board.get("context") or {}
+        pct = context.get("percent")
+        p.setPen(QPen(theme.alpha(theme.ACCENT, 90), 1.2))
+        p.setBrush(QColor(13, 13, 15, 238))
+        p.drawEllipse(center, 30.0, 30.0)
+        ring = QRectF(center.x() - 36.0, center.y() - 36.0, 72.0, 72.0)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(theme.TRACK, 2.2))
+        p.drawEllipse(ring)
+        if pct is not None:
+            value = max(0.0, min(100.0, float(pct)))
+            ring_color = theme.GREEN if value < 70.0 else (theme.ACCENT if value < 90.0 else theme.RED)
+            pen = QPen(ring_color, 2.4)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawArc(ring, 90 * 16, int(-max(1.0, value / 100.0 * 360.0) * 16))
+            self._text(p, QRectF(center.x() - 28.0, center.y() - 12.0, 56.0, 20.0),
+                       f"{value:.0f}%", self._f(13, 600), theme.TEXT,
+                       align=Qt.AlignmentFlag.AlignCenter)
+            tokens = int(context.get("tokens") or 0)
+            if tokens:
+                amount = f"{tokens / 1000:.0f}k" if tokens < 1_000_000 else f"{tokens / 1_000_000:.1f}M"
+                self._text(p, QRectF(center.x() - 26.0, center.y() + 7.0, 52.0, 13.0),
+                           amount, self._f(7.5), theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignCenter)
+        else:
+            self._text(p, QRectF(center.x() - 28.0, center.y() - 8.0, 56.0, 16.0),
+                       "OPENCODE", self._f(8, 600), theme.TEXT2,
+                       align=Qt.AlignmentFlag.AlignCenter)
+
+        for pulse in list(self._map_pulses):
+            elapsed = now - float(pulse.get("t0") or now)
+            if elapsed > 0.6:
+                self._map_pulses.remove(pulse)
+                continue
+            pos = positions.get(pulse.get("station"))
+            if pos is None:
+                continue
+            t = max(0.0, min(1.0, elapsed / 0.6))
+            travel = 1.0 - t if pulse.get("back") else t
+            x = center.x() + (pos.x() - center.x()) * travel
+            y = center.y() + (pos.y() - center.y()) * travel
+            color = theme.RED if pulse.get("err") else theme.ACCENT
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.alpha(color, 50))
+            p.drawEllipse(QPointF(x, y), 6.0, 6.0)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(x, y), 2.4, 2.4)
+
+        p.restore()
+
+    def _paint_map_feed(self, p: QPainter, rect: QRectF, board: dict) -> None:
+        feed = (board or {}).get("feed") or []
+        labels = {s.get("id"): s.get("label") or "" for s in ((board or {}).get("stations") or [])}
+        if not feed:
+            self._text(p, QRectF(rect.left() + 4.0, rect.top() + 6.0, rect.width(), 20.0),
+                       "Nessuna attivit\u00e0 recente", self._f(10.5), theme.TEXT3)
+            return
+        for index, item in enumerate(feed[:4]):
+            row = QRectF(rect.left(), rect.top() + index * 28.0, rect.width(), 28.0)
+            if index:
+                p.setPen(QPen(theme.BORDER_SOFT, 1.0))
+                p.drawLine(QPointF(row.left() + 4.0, row.top()),
+                           QPointF(row.right() - 4.0, row.top()))
+            status = item.get("status")
+            color = theme.RED if status == "error" else (
+                theme.ACCENT if status == "running" else theme.TEXT3)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(row.left() + 8.0, row.center().y()), 3.0, 3.0)
+            self._text(p, QRectF(row.left() + 18.0, row.top(), 64.0, row.height()),
+                       labels.get(item.get("station")) or "", self._f(10), theme.TEXT3)
+            took = self._short_elapsed(item.get("elapsed_s"))
+            right = 52.0 if took else 0.0
+            self._text(p, QRectF(row.left() + 84.0, row.top(),
+                                 row.width() - 84.0 - right - 4.0, row.height()),
+                       item.get("label") or "", self._f(11),
+                       theme.TEXT if status == "running" else theme.TEXT2, elide=True)
+            if took:
+                self._text(p, QRectF(row.right() - 52.0, row.top(), 52.0, row.height()),
+                           took, self._f(10), theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_map_chats(self, p: QPainter, rect: QRectF, mouse: QPointF,
+                          origin: QPointF) -> None:
+        sessions = [
+            item for item in (self.hub.workmap_sessions or [])
+            if not self._map_source or item.get("source") == self._map_source
+        ]
+        chosen = self.hub.workmap_session or ""
+
+        def draw_row(row: QRectF, title: str, subtitle: str, active: bool,
+                     selected: bool, sid: str) -> None:
+            if selected:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.alpha(theme.ACCENT, 16))
+                p.drawRoundedRect(row.adjusted(-4, 1, 4, -1), 8.0, 8.0)
+                p.setBrush(theme.ACCENT)
+                p.drawRoundedRect(QRectF(row.left() - 4.0, row.top() + 6.0, 2.0,
+                                         row.height() - 12.0), 1.0, 1.0)
+            elif row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-4, 1, 4, -1), 8.0, 8.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.GREEN if active else theme.TEXT3)
+            p.drawEllipse(QPointF(row.left() + 8.0, row.center().y()), 3.0, 3.0)
+            self._text(p, QRectF(row.left() + 20.0, row.top() + 4.0,
+                                 row.width() - 24.0, 17.0),
+                       title, self._f(11.5, 500 if selected else 400),
+                       theme.TEXT if selected or active else theme.TEXT2, elide=True)
+            self._text(p, QRectF(row.left() + 20.0, row.top() + 21.0,
+                                 row.width() - 24.0, 14.0),
+                       subtitle, self._f(10), theme.TEXT3, elide=True)
+            self._row_hits.append((row.translated(origin), f"mapsel:{sid}"))
+
+        draw_row(QRectF(rect.left(), rect.top(), rect.width(), 40.0),
+                 "Automatica", "segue l'ultima chat attiva",
+                 not chosen, not chosen, "auto")
+        y = rect.top() + 40.0
+        for session in sessions[:9]:
+            project = session.get("project") or "sessione"
+            source = MAP_SOURCE_LABELS.get(session.get("source"), "")
+            relative = session.get("relative") or ""
+            parts = [part for part in (source, project, relative) if part]
+            subtitle = " \u00b7 ".join(parts)
+            draw_row(QRectF(rect.left(), y, rect.width(), 40.0),
+                     session.get("title") or "Sessione", subtitle,
+                     bool(session.get("active")), chosen == session.get("id"),
+                     session.get("id") or "")
+            y += 40.0
+        if not sessions:
+            self._text(p, QRectF(rect.left(), rect.top() + 46.0, rect.width(), 20.0),
+                       "Nessuna chat OpenCode", self._f(11), theme.TEXT3)
 
     def _paint_opencode_rows(self, p: QPainter, rect: QRectF,
                              rows: list[tuple[str, float, bool]]) -> None:
@@ -1734,6 +2124,29 @@ class Island(QWidget):
         return pm
 
     def _do(self, action: str) -> None:
+        if action == "mapsource:next":
+            index = MAP_SOURCES.index(self._map_source) if self._map_source in MAP_SOURCES else 0
+            self._map_source = MAP_SOURCES[(index + 1) % len(MAP_SOURCES)]
+            self.update()
+            return
+        if action == "map:open":
+            self._map_view = True
+            self._expanded = True
+            self._pinned = True
+            self._leave_timer.stop()
+            self.update()
+            return
+        if action == "map:close":
+            self._map_view = False
+            self.update()
+            return
+        if action.startswith("mapsel:"):
+            sid = action[7:]
+            if sid == "auto":
+                self._map_source = ""
+            self.hub.select_workmap_session("" if sid == "auto" else sid)
+            self.update()
+            return
         if action in ("playpause", "next", "prev"):
             if self.demo and self.hub.media:
                 if action == "playpause":
