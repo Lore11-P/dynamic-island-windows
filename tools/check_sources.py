@@ -67,12 +67,18 @@ def write_codex(root: Path) -> Path:
         {"type": "response_item", "timestamp": iso(6),
          "payload": {"type": "function_call_output", "call_id": "c1",
                      "output": json.dumps({"success": True})}},
-        {"type": "event_msg", "timestamp": iso(5),
+        {"type": "response_item", "timestamp": iso(5),
+         "payload": {"type": "function_call", "name": "spawn_agent", "call_id": "c2",
+                     "arguments": json.dumps({"description": "Review del modulo"})}},
+        {"type": "response_item", "timestamp": iso(4),
+         "payload": {"type": "function_call_output", "call_id": "c2",
+                     "output": json.dumps({"success": True})}},
+        {"type": "event_msg", "timestamp": iso(3),
          "payload": {"type": "token_count", "info": {
              "last_token_usage": {"input_tokens": 1200, "cached_input_tokens": 30000,
                                   "output_tokens": 300, "total_tokens": 31500},
              "model_context_window": 258400}}},
-        {"type": "response_item", "timestamp": iso(4),
+        {"type": "response_item", "timestamp": iso(2),
          "payload": {"type": "message", "role": "assistant",
                      "content": [{"type": "output_text", "text": "Fatto"}]}},
     ]
@@ -149,8 +155,9 @@ def main() -> int:
         codex = workmap.snapshot(by_source["codex"]["id"])
         stations = {s["id"]: s["count"] for s in codex["map"]["stations"]}
         assert stations["you"] == 1 and stations["model"] == 1, stations
-        assert stations["web"] == 1, stations
+        assert stations["web"] == 1 and stations["agents"] == 1, stations
         assert codex["map"]["context"]["limit"] == 258400, codex["map"]["context"]
+        assert codex["map"]["subagents"][0]["title"] == "Review del modulo"
         print("codex map ok")
 
         cursor = workmap.snapshot(by_source["cursor"]["id"])

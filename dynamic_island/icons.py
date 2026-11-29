@@ -1,9 +1,34 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtSvg import QSvgRenderer
+
+ASSETS = Path(__file__).resolve().parent / "assets" / "kubai"
+_KUBAI: dict[str, QPixmap | None] = {}
+
+
+def kubai(name: str) -> QPixmap | None:
+    """Static Kubai icon at 64 px, cached; draw it scaled down."""
+    if name in _KUBAI:
+        return _KUBAI[name]
+    renderer = QSvgRenderer(str(ASSETS / f"{name}.svg"))
+    if not renderer.isValid():
+        _KUBAI[name] = None
+        return None
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    renderer.render(painter, QRectF(0, 0, 64, 64))
+    painter.end()
+    _KUBAI[name] = pixmap
+    return pixmap
+
 
 
 def _pen(color: QColor, width: float = 1.6) -> QPen:

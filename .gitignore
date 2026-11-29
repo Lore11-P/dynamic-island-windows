@@ -4,8 +4,14 @@ __pycache__/
 *.log
 config.json
 files.json
-extension.pem
-extension.crx
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crx
+secrets.*
 .pytest_cache/
 build/
 dist/

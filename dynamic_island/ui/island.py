@@ -21,11 +21,11 @@ from ..spring import Ease, Spring
 from .art import ArtCache
 from .wheel import ConvertWheel
 
-WINDOW_W = 1080
-WINDOW_H = 540
+WINDOW_W = 1400
+WINDOW_H = 600
 TOP = 10
 GAP = 8
-MAX_W = 1024
+MAX_W = 1360
 MAX_CARD_H = WINDOW_H - TOP - 24
 
 MONTHS_IT = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
@@ -42,6 +42,8 @@ MAP_SOURCE_LABELS = {
     "codex": "Codex",
     "cursor": "Cursor",
 }
+PROC_CELLS = (("cpu", 40.0, "CPU"), ("ram", 54.0, "RAM"),
+              ("gpu", 38.0, "GPU"), ("net", 34.0, "Rete"))
 
 WM_NCHITTEST = 0x0084
 HTTRANSPARENT = -1
@@ -109,9 +111,11 @@ class Island(QWidget):
 
         self._map_view = False
         self._map_source = ""
+        self._map_panel = "chats"
         self._map_seen: dict[str, str] = {}
         self._map_session_id: str | None = None
         self._map_pulses: list[dict] = []
+        self._proc_sort = "cpu"
 
         self._last_touch = time.monotonic()
         self._hidden_auto = False
@@ -427,6 +431,9 @@ class Island(QWidget):
             cal_h = 16.0 + 14.0 + self._calendar_rows() * 22.0 + 4.0
             rows.append(("calendar", y, cal_h, None))
             y += cal_h + 4.0
+            if self.cfg.get("show_weather", True):
+                rows.append(("weather", y, 34.0, None))
+                y += 34.0 + 4.0
             rows.append(("uptime", y, 16.0, None))
             y += 16.0
             rows.append(("map_link", y, 22.0, None))
@@ -501,6 +508,23 @@ class Island(QWidget):
                 y += len(shown) * 40.0
             return 300.0, rows
 
+        def col_processes():
+            rows: list[tuple] = []
+            y = top
+            if not self.cfg.get("show_processes", True):
+                return 320.0, rows
+            shown = self._process_items()
+            rows.append(("proc_header", y, 24.0, None))
+            y += 24.0
+            if shown:
+                rows.append(("proc_rows", y, len(shown) * 24.0, shown))
+                y += len(shown) * 24.0
+            else:
+                rows.append(("proc_empty", y, 40.0, None))
+                y += 40.0
+            rows.append(("proc_footer", y + 6.0, 16.0, None))
+            return 320.0, rows
+
         columns = [col_clock()]
         middle = col_media()
         if middle[1]:
@@ -508,6 +532,9 @@ class Island(QWidget):
         right = col_system()
         if right[1]:
             columns.append(right)
+        processes = col_processes()
+        if processes[1]:
+            columns.append(processes)
 
         blocks: list[tuple] = []
         x = pad
@@ -565,6 +592,16 @@ class Island(QWidget):
             pct = (spent / limit * 100.0) if limit > 0 else 0.0
             rows.append(("Budget", pct, False))
         return rows, "Console"
+
+    def _process_items(self) -> list[dict]:
+        key = self._proc_sort if self._proc_sort in ("cpu", "ram", "gpu", "net") else "cpu"
+        items = sorted(
+            self.hub.processes,
+            key=lambda item: (float(item.get(key) or 0.0),
+                              float(item.get("gpu_mem") or 0.0) if key == "gpu" else 0.0),
+            reverse=True,
+        )
+        return items[:max(1, int(self.cfg.get("max_process_rows", 10)))]
 
     # ---------------------------------------------------------------- paint
     def paintEvent(self, event) -> None:
@@ -1020,6 +1057,16 @@ class Island(QWidget):
                 self._paint_uptime(p, block[1])
             elif kind == "map_link":
                 self._paint_map_link(p, block[1], origin, mouse)
+            elif kind == "weather":
+                self._paint_weather(p, block[1])
+            elif kind == "proc_header":
+                self._paint_proc_header(p, block[1], origin, mouse)
+            elif kind == "proc_rows":
+                self._paint_proc_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "proc_empty":
+                self._paint_proc_empty(p, block[1])
+            elif kind == "proc_footer":
+                self._paint_proc_footer(p, block[1])
             elif kind == "sys_disk":
                 self._paint_sys_disk(p, block[1], block[2])
             elif kind == "dl_header":
@@ -1027,7 +1074,7 @@ class Island(QWidget):
             elif kind == "dl_rows":
                 self._paint_download_rows(p, block[1], block[2], origin, mouse)
             elif kind == "ag_header":
-                self._paint_header(p, block[1], "Agenti", block[2])
+                self._paint_agent_header(p, block[1], block[2], origin, mouse)
             elif kind == "ag_rows":
                 self._paint_agent_rows(p, block[1], block[2], origin, mouse)
             elif kind == "oc_header":
@@ -1202,6 +1249,18 @@ class Island(QWidget):
     def _paint_header(self, p: QPainter, rect: QRectF, label: str, count: int) -> None:
         self._paint_header_value(p, rect, label, str(count))
 
+    def _paint_agent_header(self, p: QPainter, rect: QRectF, count: int,
+                            origin: QPointF, mouse: QPointF) -> None:
+        if rect.contains(mouse):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.ROW_HOVER)
+            p.drawRoundedRect(rect.adjusted(-8, 0, 8, 0), 7.0, 7.0)
+        self._text(p, rect, "Agenti", self._f(11, 500), theme.TEXT3)
+        value = f"{count}  \u00b7  mappa \u203a" if count else "mappa \u203a"
+        self._text(p, rect, value, self._f(10, 500), theme.ACCENT,
+                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._row_hits.append((rect.translated(origin), "mappanel:agents"))
+
     def _paint_header_value(self, p: QPainter, rect: QRectF, label: str, value: str) -> None:
         self._text(p, rect, label, self._f(11, 500), theme.TEXT3)
         self._text(p, rect, value, self._f(11, 500), theme.TEXT3,
@@ -1326,6 +1385,106 @@ class Island(QWidget):
         p.drawLine(QPointF(cx + 2.0, cy), QPointF(cx - 2.0, cy + 4.0))
         self._row_hits.append((rect.translated(origin), "map:open"))
 
+    def _paint_weather(self, p: QPainter, rect: QRectF) -> None:
+        weather = self.hub.weather
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.alpha(theme.TEXT, 5))
+        p.drawRoundedRect(rect, 8.0, 8.0)
+        if not weather:
+            self._text(p, rect.adjusted(10, 0, -10, 0), "Meteo in caricamento\u2026",
+                       self._f(10), theme.TEXT3)
+            return
+        icon_rect = QRectF(rect.left() + 4.0, rect.center().y() - 13.0, 26.0, 26.0)
+        pixmap = icons.kubai(str(weather.get("icon") or "sun"))
+        if pixmap is not None:
+            p.drawPixmap(icon_rect, pixmap, QRectF(pixmap.rect()))
+        temp = QRectF(icon_rect.right() + 4.0, rect.top(), 44.0, rect.height())
+        self._text(p, temp, f"{float(weather.get('temp') or 0):.0f}\u00b0",
+                   self._f(15, 600), theme.TEXT)
+        city = str(weather.get("city") or "")
+        city_w = 76.0 if city else 0.0
+        desc = QRectF(temp.right(), rect.top(), max(10.0, rect.width() - temp.right()
+                                                    + rect.left() - 10.0 - city_w), rect.height())
+        self._text(p, desc, str(weather.get("desc") or ""), self._f(10), theme.TEXT2, elide=True)
+        if city:
+            self._text(p, QRectF(rect.right() - city_w - 8.0, rect.top(), city_w, rect.height()),
+                       city, self._f(9), theme.TEXT3, elide=True,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    @staticmethod
+    def _proc_cells(rect: QRectF) -> dict[str, QRectF]:
+        cells: dict[str, QRectF] = {}
+        x = rect.right()
+        for key, width, _label in reversed(PROC_CELLS):
+            x -= width
+            cells[key] = QRectF(x, rect.top(), width, rect.height())
+        return cells
+
+    def _paint_proc_header(self, p: QPainter, rect: QRectF, origin: QPointF,
+                           mouse: QPointF) -> None:
+        cells = self._proc_cells(rect)
+        pixmap = icons.kubai("cpu")
+        if pixmap is not None:
+            p.drawPixmap(QRectF(rect.left(), rect.center().y() - 8.0, 16.0, 16.0),
+                         pixmap, QRectF(pixmap.rect()))
+        self._text(p, QRectF(rect.left() + 20.0, rect.top(), cells["cpu"].left() - rect.left()
+                             - 20.0, rect.height()),
+                   "Processi", self._f(11, 500), theme.TEXT3, elide=True)
+        for key, _width, label in PROC_CELLS:
+            cell = cells[key]
+            active = self._proc_sort == key
+            if active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.alpha(theme.ACCENT, 26))
+                p.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 6.0, 6.0)
+            elif cell.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 6.0, 6.0)
+            self._text(p, cell.adjusted(0, 0, -3, 0), label, self._f(9, 600),
+                       theme.ACCENT if active else theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._buttons.append((cell.translated(origin), f"procsort:{key}"))
+
+    def _paint_proc_rows(self, p: QPainter, rect: QRectF, items: list[dict],
+                         origin: QPointF, mouse: QPointF) -> None:
+        for index, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + index * 24.0, rect.width(), 24.0)
+            cells = self._proc_cells(row)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 7.0, 7.0)
+            self._text(p, QRectF(row.left(), row.top(), cells["cpu"].left() - row.left() - 4.0,
+                                 row.height()),
+                       item.get("name") or "Processo", self._f(10.5, 500), theme.TEXT,
+                       elide=True)
+            values = {
+                "cpu": f"{float(item.get('cpu') or 0.0):.0f}%",
+                "ram": theme.format_bytes(item.get("ram")),
+                "gpu": f"{float(item.get('gpu') or 0.0):.0f}%",
+                "net": str(int(item.get("net") or 0)),
+            }
+            for key, _width, _label in PROC_CELLS:
+                cell = cells[key]
+                self._text(p, cell.adjusted(0, 0, -3, 0), values[key], self._f(9.5),
+                           theme.TEXT2 if key == self._proc_sort else theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_proc_empty(self, p: QPainter, rect: QRectF) -> None:
+        self._text(p, rect, "Nessun processo", self._f(10), theme.TEXT3,
+                   align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_proc_footer(self, p: QPainter, rect: QRectF) -> None:
+        count = int(self.hub.processes_count or 0)
+        if count:
+            self._text(p, rect, f"{count} processi", self._f(9), theme.TEXT3)
+        rate = self.hub.net_rate
+        if rate and rate > 0:
+            self._text(p, rect, "rete " + theme.format_speed(rate), self._f(9),
+                       theme.TEXT3, align=Qt.AlignmentFlag.AlignRight
+                       | Qt.AlignmentFlag.AlignVCenter)
+
     def _map_positions(self, rect: QRectF):
         center = QPointF(rect.center().x(), rect.center().y() + 6.0)
         radius = max(60.0, min(rect.width() / 2.0 - 90.0, rect.height() / 2.0 - 45.0))
@@ -1396,25 +1555,39 @@ class Island(QWidget):
             self._text(p, QRectF(canvas.left() + 12.0, canvas.top() + 6.0,
                                  canvas.width() - 24.0, 14.0),
                        meta, self._f(9.5), theme.TEXT3, elide=True)
-            self._paint_map_graph(p, canvas)
+            self._paint_map_graph(p, canvas, origin)
 
         self._paint_map_feed(p, rects["map_feed"], board)
 
         chats_header = rects["map_chats_header"]
-        self._text(p, chats_header, "Chat", self._f(11, 500), theme.TEXT3)
-        chip = QRectF(chats_header.right() - 96.0, chats_header.top() + 1.0, 96.0, 22.0)
-        if chip.contains(mouse):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.ROW_HOVER)
-            p.drawRoundedRect(chip, 7.0, 7.0)
-        source_label = MAP_SOURCE_LABELS.get(self._map_source, "Tutte")
-        self._text(p, chip, source_label + "  \u203a", self._f(9.5, 500),
-                   theme.ACCENT if self._map_source else theme.TEXT3,
-                   align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._buttons.append((chip.translated(origin), "mapsource:next"))
-        self._paint_map_chats(p, rects["map_chats"], mouse, origin)
+        if self._map_panel == "agents":
+            subagents = board.get("subagents") or []
+            self._text(p, chats_header, f"Subagenti {len(subagents)}" if subagents else "Subagenti",
+                       self._f(11, 500), theme.TEXT3)
+            chip = QRectF(chats_header.right() - 80.0, chats_header.top() + 1.0, 80.0, 22.0)
+            if chip.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(chip, 7.0, 7.0)
+            self._text(p, chip, "\u2039 Chat", self._f(9.5, 500), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._buttons.append((chip.translated(origin), "mappanel:chats"))
+            self._paint_map_subagents(p, rects["map_chats"], mouse)
+        else:
+            self._text(p, chats_header, "Chat", self._f(11, 500), theme.TEXT3)
+            chip = QRectF(chats_header.right() - 96.0, chats_header.top() + 1.0, 96.0, 22.0)
+            if chip.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(chip, 7.0, 7.0)
+            source_label = MAP_SOURCE_LABELS.get(self._map_source, "Tutte")
+            self._text(p, chip, source_label + "  \u203a", self._f(9.5, 500),
+                       theme.ACCENT if self._map_source else theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._buttons.append((chip.translated(origin), "mapsource:next"))
+            self._paint_map_chats(p, rects["map_chats"], mouse, origin)
 
-    def _paint_map_graph(self, p: QPainter, rect: QRectF) -> None:
+    def _paint_map_graph(self, p: QPainter, rect: QRectF, origin: QPointF) -> None:
         board = self.hub.workmap or {}
         stations = board.get("stations") or []
         center, positions = self._map_positions(rect)
@@ -1479,6 +1652,9 @@ class Island(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(theme.RED)
                 p.drawEllipse(QPointF(pos.x() + 10.0, pos.y() - 10.0), 4.2, 4.2)
+            if station.get("id") == "agents":
+                hit = QRectF(pos.x() - 40.0, pos.y() - 22.0, 80.0, 62.0)
+                self._row_hits.append((hit.translated(origin), "mappanel:agents"))
 
         context = board.get("context") or {}
         pct = context.get("percent")
@@ -1562,6 +1738,60 @@ class Island(QWidget):
                 self._text(p, QRectF(row.right() - 52.0, row.top(), 52.0, row.height()),
                            took, self._f(10), theme.TEXT3,
                            align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_map_subagents(self, p: QPainter, rect: QRectF, mouse: QPointF) -> None:
+        board = self.hub.workmap or {}
+        subagents = board.get("subagents") or []
+        if not subagents:
+            self._text(p, QRectF(rect.left(), rect.top() + 8.0, rect.width(), 22.0),
+                       "Nessun subagente", self._f(11), theme.TEXT3)
+            return
+        now_ms = int(board.get("now_ms") or time.time() * 1000)
+        for index, item in enumerate(subagents[:9]):
+            row = QRectF(rect.left(), rect.top() + index * 40.0, rect.width(), 40.0)
+            if row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-4, 1, 4, -1), 8.0, 8.0)
+            status = item.get("status")
+            color = (theme.RED if status == "error" else
+                     theme.GREEN if status == "running" else theme.TEXT3)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(row.left() + 8.0, row.center().y()), 3.2, 3.2)
+
+            right_w = 54.0
+            title = item.get("title") or item.get("agent") or "Subagente"
+            self._text(p, QRectF(row.left() + 20.0, row.top() + 4.0,
+                                 row.width() - 20.0 - right_w, 17.0),
+                       title, self._f(11.5, 500),
+                       theme.TEXT if status == "running" else theme.TEXT2, elide=True)
+            activity = item.get("activity") or ""
+            agent = item.get("agent") or "subagent"
+            if activity and activity != title:
+                detail = f"{agent} \u00b7 {activity}"
+            else:
+                detail = agent
+            self._text(p, QRectF(row.left() + 20.0, row.top() + 21.0,
+                                 row.width() - 20.0 - right_w, 14.0),
+                       detail, self._f(10), theme.TEXT3, elide=True)
+
+            elapsed = item.get("elapsed_s")
+            if status == "running" and elapsed is not None:
+                stamp = theme.format_elapsed(float(elapsed))
+            else:
+                updated = int(item.get("updated_ms") or 0)
+                age = max(0, int((now_ms - updated) / 1000))
+                stamp = ("ora" if age < 60 else f"{age // 60}m" if age < 3600
+                         else f"{age // 3600}h" if age < 86400 else f"{age // 86400}g")
+            if stamp:
+                self._text(p, QRectF(row.right() - 52.0, row.top(), 52.0, row.height()),
+                           stamp, self._f(10), theme.TEXT3,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if len(subagents) > 9:
+            row = QRectF(rect.left(), rect.top() + 9 * 40.0, rect.width(), 40.0)
+            self._text(p, QRectF(row.left() + 20.0, row.top(), row.width() - 20.0, row.height()),
+                       f"+{len(subagents) - 9} altri subagenti", self._f(10), theme.TEXT3)
 
     def _paint_map_chats(self, p: QPainter, rect: QRectF, mouse: QPointF,
                           origin: QPointF) -> None:
@@ -2124,6 +2354,24 @@ class Island(QWidget):
         return pm
 
     def _do(self, action: str) -> None:
+        if action.startswith("procsort:"):
+            key = action[9:]
+            if key in ("cpu", "ram", "gpu", "net"):
+                self._proc_sort = key
+                self.update()
+            return
+        if action == "mappanel:agents":
+            self._map_view = True
+            self._map_panel = "agents"
+            self._expanded = True
+            self._pinned = True
+            self._leave_timer.stop()
+            self.update()
+            return
+        if action == "mappanel:chats":
+            self._map_panel = "chats"
+            self.update()
+            return
         if action == "mapsource:next":
             index = MAP_SOURCES.index(self._map_source) if self._map_source in MAP_SOURCES else 0
             self._map_source = MAP_SOURCES[(index + 1) % len(MAP_SOURCES)]

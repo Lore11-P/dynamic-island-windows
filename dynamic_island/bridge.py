@@ -15,9 +15,16 @@ class _BridgeHandler(BaseHTTPRequestHandler):
     server_version = "DynamicIslandBridge/1.0"
 
     def _cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin") or ""
+        if origin.startswith("chrome-extension://"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _origin_ok(self) -> bool:
+        origin = self.headers.get("Origin") or ""
+        return not origin or origin.startswith("chrome-extension://")
 
     def _empty(self, code: int) -> None:
         self.send_response(code)
@@ -25,11 +32,14 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_OPTIONS(self) -> None:  # noqa: N802 - http.server API
-        self._empty(204)
+        self._empty(204 if self._origin_ok() else 403)
 
     def do_GET(self) -> None:  # noqa: N802 - http.server API
         if self.path.split("?", 1)[0] != "/ping":
             self._empty(404)
+            return
+        if not self._origin_ok():
+            self._empty(403)
             return
         body = json.dumps({"ok": True, "app": "dynamic-island"}).encode("utf-8")
         self.send_response(200)
@@ -43,10 +53,19 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != "/downloads":
             self._empty(404)
             return
+        if not self._origin_ok():
+            self._empty(403)
+            return
+        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            self._empty(415)
+            return
         try:
-            length = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
+            length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
+        if length < 0 or length > MAX_BODY:
+            self._empty(413)
+            return
         try:
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except Exception:
@@ -59,9 +78,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     continue
                 try:
                     clean.append({
-                        "id": str(item.get("id") or ""),
-                        "name": str(item.get("name") or ""),
-                        "path": str(item.get("path") or ""),
+                        "id": str(item.get("id") or "")[:128],
+                        "name": str(item.get("name") or "")[:260],
+                        "path": str(item.get("path") or "")[:4096],
                         "bytes": max(0, int(item.get("bytes") or 0)),
                         "total": max(0, int(item.get("total") or 0)),
                         "paused": bool(item.get("paused")),

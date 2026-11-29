@@ -14,8 +14,10 @@ from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
 from .media import MediaProvider
 from .opencode_usage import OpenCodeUsageProvider
+from .processes import ProcessesProvider
 from .steam import SteamProvider
 from .system import SystemProvider
+from .weather import WeatherProvider
 from .workmap import WorkMapProvider
 
 
@@ -36,6 +38,10 @@ class Hub(QObject):
         self.workmap_sessions: list[dict] = []
         self.workmap_session = str(cfg.get("workmap_session") or "")
         self.system: dict | None = None
+        self.processes: list[dict] = []
+        self.processes_count = 0
+        self.net_rate = 0.0
+        self.weather: dict | None = None
         self.shelf = FileShelf(int(cfg.get("max_files", 20)))
         self.files = self.shelf.items()
         self.shelf.changed.connect(self._on_shelf)
@@ -64,6 +70,8 @@ class Hub(QObject):
         self.bluetooth_provider: BluetoothProvider | None = None
         self.opencode_provider: OpenCodeUsageProvider | None = None
         self.system_provider: SystemProvider | None = None
+        self.processes_provider: ProcessesProvider | None = None
+        self.weather_provider: WeatherProvider | None = None
         self.workmap_provider: WorkMapProvider | None = None
 
         if demo:
@@ -117,6 +125,16 @@ class Hub(QObject):
             self.system_provider = SystemProvider(cfg)
             self.system_provider.updated.connect(self._on_system)
             self._providers.append(self.system_provider)
+
+        if cfg.get("show_processes", True):
+            self.processes_provider = ProcessesProvider(cfg)
+            self.processes_provider.updated.connect(self._on_processes)
+            self._providers.append(self.processes_provider)
+
+        if cfg.get("show_weather", True):
+            self.weather_provider = WeatherProvider(cfg)
+            self.weather_provider.updated.connect(self._on_weather)
+            self._providers.append(self.weather_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -239,6 +257,20 @@ class Hub(QObject):
         if data == self.system:
             return
         self.system = data
+        self.changed.emit()
+
+    def _on_processes(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else {}
+        self.processes = [p for p in data.get("items") or [] if isinstance(p, dict)]
+        self.processes_count = int(data.get("count") or 0)
+        self.net_rate = float(data.get("net_rate") or 0.0)
+        self.changed.emit()
+
+    def _on_weather(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else None
+        if data == self.weather:
+            return
+        self.weather = data
         self.changed.emit()
 
     def _on_shelf(self) -> None:
@@ -438,6 +470,34 @@ class Hub(QObject):
                 "is_subagent": True, "accent": theme.ACCENT_AGENT,
             },
         ]
+        self.processes = [
+            {"pid": 4120, "name": "chrome.exe", "cpu": 18.0, "ram": 1_480_000_000,
+             "gpu": 4.0, "gpu_mem": 220_000_000, "net": 14},
+            {"pid": 8860, "name": "opencode.exe", "cpu": 9.0, "ram": 720_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 6},
+            {"pid": 2212, "name": "DynamicIsland.exe", "cpu": 3.0, "ram": 180_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 2},
+            {"pid": 7716, "name": "Spotify.exe", "cpu": 2.0, "ram": 310_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 9},
+            {"pid": 3108, "name": "explorer.exe", "cpu": 1.0, "ram": 240_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 1},
+            {"pid": 9984, "name": "msedge.exe", "cpu": 1.0, "ram": 520_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 5},
+            {"pid": 1456, "name": "steam.exe", "cpu": 0.0, "ram": 410_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 4},
+            {"pid": 6672, "name": "Discord.exe", "cpu": 0.0, "ram": 290_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 7},
+            {"pid": 5320, "name": "python.exe", "cpu": 0.0, "ram": 120_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 0},
+            {"pid": 8888, "name": "nvcontainer.exe", "cpu": 0.0, "ram": 90_000_000,
+             "gpu": 0.0, "gpu_mem": 0, "net": 0},
+        ]
+        self.processes_count = 187
+        self.net_rate = 1.4e6
+        self.weather = {
+            "temp": 14.0, "desc": "Parz. nuvoloso", "icon": "cloud-sun",
+            "city": "Roma", "at": 0.0,
+        }
 
     def demo_tick(self, dt: float) -> None:
         if not self.demo or not self.media:

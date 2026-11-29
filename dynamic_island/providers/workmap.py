@@ -447,7 +447,8 @@ def _session_info(sid, title, directory, agent, model, source="opencode",
 
 
 def _assemble(session, events, tokens, limit, now_ms, children=0,
-              children_active=False, model_active=False, proc_count=None):
+              children_active=False, model_active=False, proc_count=None,
+              subagents=None):
     users = sum(1 for e in events if e.get("kind") == "user")
     models = sum(1 for e in events if e.get("kind") == "model")
     tools = [e for e in events if e.get("kind") == "tool"]
@@ -510,6 +511,22 @@ def _assemble(session, events, tokens, limit, now_ms, children=0,
             "elapsed_s": item.get("elapsed_s"),
         }
 
+    if subagents is None:
+        subagents = [
+            {
+                "id": entry.get("id"),
+                "title": entry.get("label"),
+                "agent": entry.get("name"),
+                "activity": entry.get("label"),
+                "status": entry.get("status"),
+                "elapsed_s": entry.get("elapsed_s"),
+                "updated_ms": entry.get("time_ms"),
+                "is_active": entry.get("status") == "running",
+                "selectable": False,
+            }
+            for entry in tools if entry.get("station") == "agents"
+        ]
+
     return {
         "session": session,
         "stations": stations,
@@ -520,6 +537,7 @@ def _assemble(session, events, tokens, limit, now_ms, children=0,
              "status": e.get("status"), "time_ms": e.get("time_ms")}
             for e in tools[-40:]
         ],
+        "subagents": subagents[:12],
         "now": now,
         "context": {
             "tokens": int(tokens or 0),
@@ -581,10 +599,12 @@ def build_map(con, sid, now_ms):
     session = _session_info(
         f"opencode:{_sid}", title, directory, agent, model,
         source="opencode", cost=cost, updated=updated)
+    subagents = _child_subagents(con, _sid, now_ms)
     return _assemble(
         session, events, tokens, model.get("limit") or 0, now_ms,
         children=len(children), children_active=child_active,
         model_active=model_active, proc_count=proc_count,
+        subagents=subagents or None,
     )
 
 
@@ -1304,6 +1324,80 @@ def _cursor_map(composer_id: str, now_ms: int):
         return None
     finally:
         con.close()
+def _child_activity(con, child_id, now_ms):
+    row = con.execute(
+        """
+        SELECT m.time_created, m.time_updated,
+               json_extract(j.value,'$.name'),
+               json_extract(j.value,'$.state.status'),
+               substr(json_extract(j.value,'$.state.input.command'),1,200),
+               json_extract(j.value,'$.state.input.filePath'),
+               json_extract(j.value,'$.state.input.path'),
+               json_extract(j.value,'$.state.input.url'),
+               json_extract(j.value,'$.state.input.description'),
+               json_extract(j.value,'$.state.input.subagent_type'),
+               json_extract(j.value,'$.state.input.name'),
+               json_extract(j.value,'$.state.title'),
+               json_extract(j.value,'$.state.error')
+        FROM session_message m, json_each(m.data,'$.content') j
+        WHERE m.session_id = ? AND m.type = 'assistant'
+          AND json_extract(j.value,'$.type') = 'tool'
+        ORDER BY m.seq DESC, m.time_created DESC
+        LIMIT 1
+        """,
+        (child_id,),
+    ).fetchone()
+    if row:
+        (created, updated, name, raw_status, command, file_path, path, url,
+         description, subagent_type, input_name, title, error) = row
+        tool_input = {
+            "command": command or "", "filePath": file_path or path or "",
+            "url": url or "", "description": description or "",
+            "subagent_type": subagent_type or "", "name": input_name or "",
+        }
+        _station, label = classify(name or "tool", tool_input, title or "")
+        state = _status(raw_status, created, updated if raw_status != "running" else 0, error)
+        active = state == "running" and now_ms - int(created or 0) < RUNNING_MS
+        return label or name or "tool", state, _elapsed(created, 0 if active else updated, now_ms), active
+
+    row = con.execute(
+        """
+        SELECT type, time_created, time_updated,
+               json_extract(data,'$.time.completed')
+        FROM session_message WHERE session_id = ?
+        ORDER BY seq DESC, time_created DESC LIMIT 1
+        """,
+        (child_id,),
+    ).fetchone()
+    if row:
+        kind, created, updated, completed = row
+        if kind == "assistant" and completed is None and now_ms - int(created or 0) < 5 * 60 * 1000:
+            return "sta pensando", "running", _elapsed(created, 0, now_ms), True
+        if kind == "user":
+            return "in attesa", "idle", None, False
+    return "in attesa", "idle", None, False
+
+
+def _child_subagents(con, parent_id, now_ms):
+    out = []
+    for (child_id, title, agent, updated) in _child_rows(con, parent_id)[:12]:
+        activity, state, elapsed, active = _child_activity(con, child_id, now_ms)
+        if now_ms - int(updated or 0) < 90_000 and state != "error":
+            state = "running"
+        out.append({
+            "id": f"opencode:{child_id}",
+            "title": title or "Subagente",
+            "agent": agent or "subagent",
+            "activity": activity,
+            "status": state,
+            "elapsed_s": elapsed,
+            "updated_ms": int(updated or 0),
+            "is_active": bool(active or state == "running"),
+            "selectable": False,
+        })
+    return out
+
+
 def _opencode_sessions(con, now_ms):
     items = []
     for (sid, title, directory, agent, model_json, updated, cost) in _session_rows(con):

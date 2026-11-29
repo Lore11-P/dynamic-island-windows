@@ -65,7 +65,7 @@ Se la percentuale non compare, controlla in ordine:
 - **L'app è aperta?** Se Dynamic Island è chiusa l'estensione non ha a chi inviare i dati.
 - **L'estensione è attiva?** In `chrome://extensions` la scheda *Dynamic Island Bridge*
   deve essere accesa (interruttore blu). Se è disattivata, riaccendila.
-- **La cartella esiste ancora?** Se hai spostato `C:\Users\utente\DynamicIsland\extension`,
+- **La cartella esiste ancora?** Se hai spostato la cartella del progetto,
   ricarica l'estensione dalla nuova posizione (passo 3) oppure rimettila al suo posto.
 - **Porta occupata?** L'isola usa `127.0.0.1:8765`. Se un altro programma la occupa,
   nel log `%APPDATA%\DynamicIsland\island.log` (Windows) o

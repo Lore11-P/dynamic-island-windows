@@ -21,6 +21,10 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   da «Mappa del lavoro» sotto il calendario, dal menu della tray o con
   `python -m dynamic_island --map`; nella mappa si sceglie la chat, si filtra per
   sorgente, oppure «Automatica» segue l'ultima chat attiva.
+- **Subagenti** — cliccando la sezione Agenti o la stazione Agenti nella mappa si
+  apre l'elenco dei subagenti con lo stato e l'attività corrente di ciascuno:
+  per OpenCode la sessione figlia e l'ultimo tool, per Claude Code e Codex la
+  chiamata Task/spawn con descrizione e stato.
 - **File** — trascini un file sull'isola e resta lì: anteprima, dimensione,
   apertura, rimozione e trascinamento fuori verso Explorer.
 - **Conversione file** — ruota radiale per scegliere il formato: immagini, documenti
@@ -32,8 +36,12 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   budget del workspace Console.
 - **Ora e calendario** — orologio, data in italiano e mini calendario del mese con
   oggi evidenziato, più il tempo di attività del PC.
+- **Meteo** — temperatura, condizioni e città sotto il calendario (Open-Meteo).
+- **Processi** — i 10 processi più attivi, ordinabili per CPU, RAM, GPU o rete,
+  con il numero totale di processi e la velocità di rete complessiva.
 - **Sistema** — uso di CPU, GPU e RAM, spazio libero del disco di sistema e
-  temperatura GPU e (opzionale su Windows) CPU.- **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
+  temperatura GPU e (opzionale su Windows) CPU.
+- **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
 - **Animazioni** — molle smorzate, timer preciso a 8 ms, fade morbidi; passando il
   cursore compaiono solo le icone delle attività in corso, il pannello completo si
   apre al click.
@@ -177,9 +185,11 @@ L'isola parte in alto al centro. Porta il cursore nella zona in alto per farla
 comparire; passa sopra per vedere le icone delle attività, clicca per aprire il
 pannello completo.
 
-Il pannello si apre **in orizzontale**, su tre colonne: a sinistra ora, data,
-calendario e file; al centro musica, download e agenti; a destra sistema,
-OpenCode e Bluetooth. Non allunga l'isola verso il basso.
+Il pannello si apre **in orizzontale**, su quattro colonne: a sinistra ora, data,
+calendario, meteo e file; al centro musica, download e agenti; poi sistema,
+OpenCode e Bluetooth; a destra i processi. Se una colonna è vuota viene nascosta
+e il pannello si restringe. Non allunga l'isola verso il basso. Nella colonna
+**Processi** clicca CPU, RAM, GPU o Rete per cambiare l'ordinamento.
 
 La **mappa del lavoro** si apre dal link sotto il calendario, dal menu della tray
 o con `python -m dynamic_island --map`. È una vista a pannello intero: la colonna
@@ -187,6 +197,10 @@ destra elenca le chat recenti di OpenCode, Claude Code, Codex e Cursor; il chip
 «Tutte» cicla il filtro per sorgente. Clicca una chat per fissarla oppure
 «Automatica» per seguire l'ultima chat attiva. «Indietro» torna al pannello
 normale; la scelta resta anche dopo un riavvio.
+
+Cliccando la sezione **Agenti** nel pannello o la stazione **Agenti** nella mappa,
+la colonna destra diventa **Subagenti**: per ognuno mostra agente, attività
+corrente e tempo. «‹ Chat» torna all'elenco delle chat.
 
 Dal menu dell'icona nella tray:
 
@@ -261,6 +275,14 @@ modificato dal menu della tray; si può anche modificare a mano.
 | `show_bluetooth` | `true` | Mostra il Bluetooth |
 | `show_opencode` | `true` | Mostra i limiti OpenCode Go |
 | `show_system` | `true` | Mostra CPU, GPU e RAM |
+| `show_processes` | `true` | Mostra la colonna dei processi |
+| `show_weather` | `true` | Mostra il meteo sotto il calendario |
+| `weather_city` | `""` | Città del meteo (vuoto = posizione approssimativa via IP) |
+| `weather_lat` / `weather_lon` | `null` | Coordinate del meteo, se impostate |
+| `weather_poll_ms` | `600000` | Ogni quanto aggiornare il meteo |
+| `processes_poll_ms` | `2500` | Ogni quanto aggiornare CPU, RAM e rete dei processi |
+| `processes_gpu_poll_ms` | `8000` | Ogni quanto aggiornare la GPU per processo (Windows) |
+| `max_process_rows` | `10` | Processi visibili nella colonna |
 | `max_download_rows` | `2` | Righe download visibili |
 | `max_agent_rows` | `2` | Righe agenti visibili |
 | `max_file_rows` | `4` | Righe file visibili |
@@ -303,11 +325,14 @@ dynamic_island/
     workmap.py        mappa del lavoro della chat OpenCode scelta
     bluetooth.py      dispositivi Bluetooth
     opencode_usage.py limiti OpenCode Go
+    processes.py      processi per CPU, RAM, GPU e rete
     system.py         CPU, GPU, RAM e temperature
+    weather.py        meteo da Open-Meteo
   ui/
     island.py         widget principale
     wheel.py          ruota radiale di conversione
     art.py            cache copertine
+  assets/kubai/       icone Kubai (MIT) per meteo e processi
 extension/            estensione Chrome (bridge)
 scripts/              helper PowerShell (media, Bluetooth, temperatura)
 run.sh / install.sh   avvio e installazione su Linux
@@ -323,6 +348,12 @@ docs/preview.png      anteprima
 - GPU e temperatura GPU sono lette con `nvidia-smi`: su schede non NVIDIA la voce
   GPU resta vuota.
 - Gli aggiornamenti Steam dipendono dai manifest locali di Steam.
+- La GPU per processo arriva dai contatori di prestazioni di Windows; su Linux la
+  colonna GPU resta a zero. La rete per processo è il numero di connessioni aperte:
+  Windows non espone i byte per singolo processo senza un driver o ETW; la velocità
+  totale è nel fondo della colonna.
+- Il meteo richiede Internet: Open-Meteo per i dati e, se `weather_city` è vuota,
+  `ipapi.co` per la posizione approssimativa.
 - Su Linux con Wayland il compositore può ignorare sempre-in-alto e la maschera dei
   click: meglio X11.
 - L'API dei limiti OpenCode è marcata *experimental*: se cambia, la sezione sparisce
@@ -333,14 +364,22 @@ docs/preview.png      anteprima
   tool coprono fino a 2000 chiamate recenti della chat scelta. Con un database
   OpenCode v1 la mappa OpenCode resta vuota e le altre sorgenti funzionano come
   prima.
+- Per OpenCode l'elenco dei subagenti legge le sessioni figlie e il loro ultimo
+  tool. Per Claude Code e Codex mostra le chiamate Task/spawn con descrizione e
+  stato: l'attività interna del subagente non è esposta dai rispettivi file.
 
 ## Privacy
 
-Tutto gira in locale. L'unica rete è `nvidia-smi` (locale) e la chiamata al servizio
-OpenCode già in esecuzione su `127.0.0.1`; il bridge ascolta solo su `127.0.0.1:8765`.
+Tutto gira in locale, tranne il meteo: se `weather_city` è vuota una richiesta a
+`ipapi.co` ricava la posizione approssimativa, poi Open-Meteo fornisce i dati.
+L'unica altra rete è `nvidia-smi` (locale) e la chiamata al servizio OpenCode già
+in esecuzione su `127.0.0.1`; il bridge ascolta solo su `127.0.0.1:8765`.
 La mappa del lavoro legge in sola lettura i dati locali di OpenCode, Claude Code,
 Codex e Cursor e mostra solo nomi di tool, code di percorso, host e prime righe dei
 comandi: non copia il testo dei messaggi né il contenuto dei file.
+
+Le icone Kubai in `dynamic_island/assets/kubai/` sono di Kubai087 e contributori,
+licenza MIT (vedi `LICENSE.txt`).
 
 ## Licenza
 
