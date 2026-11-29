@@ -231,6 +231,8 @@ Funziona anche su Edge (`edge://extensions`) e Brave (`brave://extensions`).
 Istruzioni complete in [`extension/README.md`](extension/README.md).
 
 Senza estensione l'isola mostra comunque una barra animata con MB e velocità.
+Il bridge accetta solo richieste JSON provenienti da estensioni Chrome/Edge/Brave:
+le normali pagine web non possono inviare download finti.
 
 ## Temperatura CPU
 
@@ -242,7 +244,10 @@ PowerShell avviato con un'attività pianificata.
 2. Approva il prompt di Windows (UAC)
 
 L'attività `DynamicIslandCpuTemp` parte all'accesso e aggiorna il file ogni 3
-secondi. La temperatura della GPU invece arriva da `nvidia-smi` senza privilegi.
+secondi. Lo script viene copiato in `%ProgramData%\DynamicIsland` con permessi di
+sola lettura per l'utente, così l'attività elevata non esegue un file modificabile
+dalla cartella del progetto. La temperatura della GPU invece arriva da
+`nvidia-smi` senza privilegi.
 
 Su **Linux** non serve nulla: la temperatura viene letta automaticamente da
 `/sys/class/hwmon` (coretemp, k10temp, zenpower) o `/sys/class/thermal`.
