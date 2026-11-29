@@ -31,6 +31,7 @@
 
 ### Minor changes
 
+- **Licenza MIT** — aggiunto `LICENSE` e aggiornata la sezione Licenza del README.
 - **Sicurezza** — il bridge dei download accetta solo richieste JSON da
   estensioni Chrome/Edge/Brave, non più da qualsiasi pagina web; l'helper della
   temperatura CPU viene installato in `%ProgramData%` con permessi di sola

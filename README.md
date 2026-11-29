@@ -1,5 +1,7 @@
 # Dynamic Island per Windows e Linux
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Una Dynamic Island in stile iPhone per il desktop, scritta in Python con PySide6:
 un widget flottante sempre in alto, senza cornice, che mostra musica, download,
 agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
@@ -383,10 +385,9 @@ La mappa del lavoro legge in sola lettura i dati locali di OpenCode, Claude Code
 Codex e Cursor e mostra solo nomi di tool, code di percorso, host e prime righe dei
 comandi: non copia il testo dei messaggi né il contenuto dei file.
 
-Le icone Kubai in `dynamic_island/assets/kubai/` sono di Kubai087 e contributori,
-licenza MIT (vedi `LICENSE.txt`).
-
 ## Licenza
 
-Nessuna licenza specificata: il codice è pubblicato per consultazione e uso
-personale.
+MIT — Copyright (c) 2026 Lore11-P. Vedi [LICENSE](LICENSE).
+
+Le icone Kubai in `dynamic_island/assets/kubai/` sono di Kubai087 e contributori,
+licenza MIT (vedi `dynamic_island/assets/kubai/LICENSE.txt`).
