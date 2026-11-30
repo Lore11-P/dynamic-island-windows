@@ -1,0 +1,248 @@
+"""Minimal Italian/English translations.
+
+Italian is the source language: t() returns the key unchanged unless the
+active language is English and the key exists in EN.
+"""
+from __future__ import annotations
+
+from . import config
+
+_LANGUAGE = "it"
+
+MONTHS_IT = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+             "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
+MONTHS_EN = ("January", "February", "March", "April", "May", "June",
+             "July", "August", "September", "October", "November", "December")
+DAYS_IT = ("luned\u00ec", "marted\u00ec", "mercoled\u00ec", "gioved\u00ec",
+           "venerd\u00ec", "sabato", "domenica")
+DAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+           "Saturday", "Sunday")
+WEEK_IT = ("L", "M", "M", "G", "V", "S", "D")
+WEEK_EN = ("M", "T", "W", "T", "F", "S", "S")
+
+EN: dict[str, str] = {
+    # panel headers and labels
+    "Sistema": "System",
+    "Download": "Download",
+    "Bluetooth": "Bluetooth",
+    "OpenCode": "OpenCode",
+    "Processi": "Processes",
+    "Rete": "Net",
+    "Mappa del lavoro": "Work map",
+    "Agenti": "Agents",
+    "Subagenti": "Subagents",
+    "Subagente": "Subagent",
+    "Chat": "Chat",
+    "Tutte": "All",
+    "Automatica": "Automatic",
+    "Indietro": "Back",
+    "Oggi": "Today",
+    "Attivo da": "Active for",
+    "in pausa": "paused",
+    "in coda": "queued",
+    "Sessione": "Session",
+    "sessione": "session",
+    "working": "working",
+    "mappa": "map",
+    "passi": "steps",
+    "altri subagenti": "more subagents",
+    "ora": "now",
+    "g": "d",
+    # compact / expanded panel
+    "Sconosciuto": "Unknown",
+    "Non trovato": "Not found",
+    "Cartella": "Folder",
+    "Conversione in": "Converting to",
+    "Concentrazione attiva": "Focus mode active",
+    "Clicca per disattivare": "Click to turn off",
+    "Meteo in caricamento\u2026": "Weather loading\u2026",
+    "Nessun processo": "No processes",
+    "processi": "processes",
+    "rete": "net",
+    "Processo": "Process",
+    "Disco C:": "Disk C:",
+    "Disco /": "Disk /",
+    "liberi": "free",
+    "5 ore": "5 hours",
+    "Settimana": "Week",
+    "Mese": "Month",
+    "spento": "off",
+    "Connesso": "Connected",
+    "Non connesso": "Not connected",
+    "Dispositivo": "Device",
+    "dispositivi connessi": "devices connected",
+    "dispositivi disconnessi": "devices disconnected",
+    "Dispositivo connesso": "Device connected",
+    "Dispositivo disconnesso": "Device disconnected",
+    "Conversione completata": "Conversion complete",
+    "Conversione non riuscita": "Conversion failed",
+    "Download completato": "Download complete",
+    "Download Steam completato": "Steam download complete",
+    # files
+    "File": "File",
+    "file": "file",
+    "files": "files",
+    "Aggiungi file": "Add files",
+    "Aggiungi file\u2026": "Add files\u2026",
+    "Tutti i file (*)": "All files (*)",
+    "Rilascia per aggiungere": "Drop to add",
+    "File e cartelle": "Files and folders",
+    "Nessuna attivit\u00e0 in corso": "No activity in progress",
+    "Trascina qui i file": "Drag files here",
+    "Svuota file": "Clear files",
+    # work map
+    "nessuna chat": "no chat",
+    "Nessuna chat OpenCode": "No OpenCode chat",
+    "Nessuna attivit\u00e0 recente": "No recent activity",
+    "Nessun subagente": "No subagents",
+    "segue l'ultima chat attiva": "follows the latest active chat",
+    # settings dialog
+    "Impostazioni": "Settings",
+    "Annulla": "Cancel",
+    "Salva": "Save",
+    "Aspetto": "Appearance",
+    "Pannello": "Panel",
+    "Comportamento": "Behavior",
+    "Contenuti": "Content",
+    "Avvio": "Startup",
+    "Avvio automatico": "Launch at startup",
+    "Tema": "Theme",
+    "Lingua": "Language",
+    "Notte": "Night",
+    "Chiaro": "Light",
+    "Vetro": "Glass",
+    "Agenti esterni": "External agents",
+    "Notifiche": "Notifications",
+    "Appunti": "Clipboard",
+    "Testi brano": "Lyrics",
+    "Batteria": "Battery",
+    "Quote": "Quotas",
+    "Eventi calendario": "Calendar events",
+    "Approvazioni": "Approvals",
+    "Distanza dal bordo": "Distance from the edge",
+    "Ritardo espansione": "Expand delay",
+    "Ritardo chiusura": "Collapse delay",
+    "Altezza hotzone": "Hotzone height",
+    "Righe calendario": "Calendar rows",
+    "Righe notifiche": "Notification rows",
+    "Elementi appunti": "Clipboard items",
+    "Citt\u00e0 meteo": "Weather city",
+    "Citt\u00e0 (vuoto = automatico)": "City (empty = automatic)",
+    "file .ics o URL https://": "file .ics or https:// URL",
+    "Calendario ICS": "ICS calendar",
+    "Scorciatoia comandi": "Command shortcut",
+    "FPS registrazione": "Recording FPS",
+    "prossimamente": "coming soon",
+    "Disponibile in un prossimo aggiornamento": "Available in a future update",
+    "Tema e lingua si applicano subito; gli altri valori al riavvio. Le voci "
+    "disattivate arrivano con i prossimi aggiornamenti.":
+        "Theme and language apply immediately; other values at restart. "
+        "Disabled items are coming in a future update.",
+    # tray / app
+    "Mostra / Nascondi": "Show / Hide",
+    "Espandi / Comprimi": "Expand / Collapse",
+    "Modalit\u00e0 concentrazione": "Focus mode",
+    "Nascondi a schermo intero": "Hide in fullscreen",
+    "Nascondi dopo": "Hide after",
+    "30 secondi": "30 seconds",
+    "1 minuto": "1 minute",
+    "2 minuti": "2 minutes",
+    "5 minuti": "5 minutes",
+    "Mai": "Never",
+    "Avvia all'accensione": "Launch at startup",
+    "Sposta sul monitor attivo": "Move to active monitor",
+    "Prova notifica": "Test notification",
+    "Estensione Chrome": "Chrome extension",
+    "Estensione Chrome\u2026": "Chrome extension\u2026",
+    "Temperatura CPU": "CPU temperature",
+    "Temperatura CPU\u2026": "CPU temperature\u2026",
+    "Impostazioni\u2026": "Settings\u2026",
+    "Esci": "Quit",
+    "Impossibile aggiornare l'avvio automatico": "Could not update launch at startup",
+    "La lingua sar\u00e0 applicata completamente al prossimo avvio.":
+        "The language will be fully applied at the next start.",
+    "Su Linux la temperatura viene letta automaticamente da /sys.":
+        "On Linux the temperature is read automatically from /sys.",
+    "Script di configurazione non trovato.": "Setup script not found.",
+    "Configurazione annullata.": "Setup cancelled.",
+    "Conferma il prompt di Windows: tra qualche secondo compare la temperatura.":
+        "Confirm the Windows prompt: the temperature will appear in a few seconds.",
+    "Attiva Modalit\u00e0 sviluppatore, scegli \u201cCarica estensione non "
+    "pacchettizzata\u201d e seleziona la cartella extension.":
+        "Turn on Developer mode, choose \u201cLoad unpacked\u201d and select the "
+        "extension folder.",
+    "L'isola resta nascosta. Disattivala dal menu della tray.":
+        "The island stays hidden. Turn it off from the tray menu.",
+    "L'isola resta nascosta. Riattivala da menu \u2192 Modalit\u00e0 concentrazione.":
+        "The island stays hidden. Turn it back on from menu \u2192 Focus mode.",
+    "cursore in alto al centro per mostrarla":
+        "move the cursor to the top centre to show it",
+    # conversion wheel
+    "scegli formato": "choose format",
+    "nessun formato": "no format",
+    "Immagine": "Image",
+    "Documento": "Document",
+    "Video": "Video",
+    "Audio": "Audio",
+    "Archivio": "Archive",
+    # weather descriptions
+    "Meteo": "Weather",
+    "Sereno": "Clear",
+    "Prev. sereno": "Mostly clear",
+    "Parz. nuvoloso": "Partly cloudy",
+    "Nuvoloso": "Cloudy",
+    "Nebbia": "Fog",
+    "Nebbia gelata": "Freezing fog",
+    "Pioviggine": "Drizzle",
+    "Pioviggine gelata": "Freezing drizzle",
+    "Pioggia": "Rain",
+    "Pioggia forte": "Heavy rain",
+    "Pioggia gelata": "Freezing rain",
+    "Neve": "Snow",
+    "Neve forte": "Heavy snow",
+    "Granelli di neve": "Snow grains",
+    "Rovesci": "Showers",
+    "Rovesci forti": "Heavy showers",
+    "Rovesci di neve": "Snow showers",
+    "Temporale": "Thunderstorm",
+}
+
+
+def language() -> str:
+    return _LANGUAGE
+
+
+def set_language(code: str) -> None:
+    global _LANGUAGE
+    _LANGUAGE = "en" if str(code).strip().lower().startswith("en") else "it"
+
+
+def t(text: str) -> str:
+    if _LANGUAGE == "en":
+        return EN.get(text, text)
+    return text
+
+
+def _months() -> tuple[str, ...]:
+    return MONTHS_EN if _LANGUAGE == "en" else MONTHS_IT
+
+
+def _days() -> tuple[str, ...]:
+    return DAYS_EN if _LANGUAGE == "en" else DAYS_IT
+
+
+def month_name(index: int, capitalize: bool = False) -> str:
+    name = _months()[int(index) % 12]
+    return name[:1].upper() + name[1:] if capitalize else name
+
+
+def day_name(index: int) -> str:
+    return _days()[int(index) % 7]
+
+
+def week_letters() -> tuple[str, ...]:
+    return WEEK_EN if _LANGUAGE == "en" else WEEK_IT
+
+
+def init_from_config(cfg: dict) -> None:
+    set_language(str(cfg.get("language") or config.DEFAULT_CONFIG["language"]))

@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .. import config, theme
 from ..convert import ConversionManager
+from ..i18n import t
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
 from .bluetooth import BluetoothProvider
@@ -214,16 +215,16 @@ class Hub(QObject):
             lost = [d for d in devices if not d["connected"] and d["id"] in self._bt_connected]
             if new:
                 if len(new) == 1:
-                    title, subtitle = "Dispositivo connesso", new[0]["name"]
+                    title, subtitle = t("Dispositivo connesso"), new[0]["name"]
                 else:
-                    title, subtitle = f"{len(new)} dispositivi connessi", "Bluetooth"
+                    title, subtitle = f"{len(new)} " + t("dispositivi connessi"), "Bluetooth"
                 self.notify.emit({"kind": "bluetooth", "title": title,
                                   "subtitle": subtitle, "accent": theme.GREEN})
             elif lost:
                 if len(lost) == 1:
-                    title, subtitle = "Dispositivo disconnesso", lost[0]["name"]
+                    title, subtitle = t("Dispositivo disconnesso"), lost[0]["name"]
                 else:
-                    title, subtitle = f"{len(lost)} dispositivi disconnessi", "Bluetooth"
+                    title, subtitle = f"{len(lost)} " + t("dispositivi disconnessi"), "Bluetooth"
                 self.notify.emit({"kind": "bluetooth", "title": title,
                                   "subtitle": subtitle, "accent": theme.ACCENT})
             self._bt_connected = connected_ids
@@ -287,7 +288,7 @@ class Hub(QObject):
         ext = os.path.splitext(out)[1].lstrip(".").upper()
         self.notify.emit({
             "kind": "complete",
-            "title": "Conversione completata",
+            "title": t("Conversione completata"),
             "subtitle": f"{os.path.basename(src)} \u2192 {ext}",
             "accent": theme.GREEN,
         })
@@ -299,7 +300,7 @@ class Hub(QObject):
         clean = " ".join(str(error).split())
         self.notify.emit({
             "kind": "error",
-            "title": "Conversione non riuscita",
+            "title": t("Conversione non riuscita"),
             "subtitle": f"{os.path.basename(src)}: {clean}"[:160],
             "accent": theme.RED,
         })
@@ -322,7 +323,7 @@ class Hub(QObject):
 
     def _on_completed(self, info: dict) -> None:
         kind = info.get("kind", "download")
-        title = "Download Steam completato" if kind == "steam" else "Download completato"
+        title = t("Download Steam completato") if kind == "steam" else t("Download completato")
         self.notify.emit({
             "kind": "complete",
             "title": title,
@@ -343,7 +344,7 @@ class Hub(QObject):
                 speed = float(it.get("speed") or 0)
                 progress = it.get("progress")
                 if it.get("queued"):
-                    subtitle = "Steam \u00b7 in coda"
+                    subtitle = "Steam \u00b7 " + t("in coda")
                 elif progress is not None and total > 0:
                     parts = ["Steam", f"{progress * 100:.0f}%"]
                     if speed > 0:
@@ -380,7 +381,7 @@ class Hub(QObject):
                 else:
                     parts.append(theme.format_bytes(size))
                 if it.get("paused"):
-                    parts.append("in pausa")
+                    parts.append(t("in pausa"))
                 elif speed > 0:
                     parts.append(theme.format_speed(speed))
                 downloads.append({
@@ -410,9 +411,9 @@ class Hub(QObject):
                 agents.append({
                     "id": s.get("id"),
                     "source": s.get("source") or "opencode",
-                    "title": s.get("title") or "Sessione",
+                    "title": s.get("title") or t("Sessione"),
                     "agent": s.get("agent") or "agent",
-                    "activity": s.get("activity") or "working",
+                    "activity": s.get("activity") or t("working"),
                     "model": s.get("model") or "",
                     "directory": directory,
                     "todo": s.get("current_todo"),
@@ -495,7 +496,7 @@ class Hub(QObject):
         self.processes_count = 187
         self.net_rate = 1.4e6
         self.weather = {
-            "temp": 14.0, "desc": "Parz. nuvoloso", "icon": "cloud-sun",
+            "temp": 14.0, "desc": t("Parz. nuvoloso"), "icon": "cloud-sun",
             "city": "Roma", "at": 0.0,
         }
 

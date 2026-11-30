@@ -1,0 +1,335 @@
+"""Settings dialog: appearance, panel sections, behaviour and content sources."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QFormLayout,
+                               QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                               QSpinBox, QVBoxLayout, QWidget)
+
+from .. import autostart, config
+from ..i18n import set_language, t
+from .dialogs import Dialog
+
+PANEL_ITEMS = (
+    ("show_downloads", "Download"),
+    ("show_steam", "Steam"),
+    ("show_agents", "Agenti"),
+    ("show_external_agents", "Agenti esterni"),
+    ("show_workmap", "Mappa del lavoro"),
+    ("show_bluetooth", "Bluetooth"),
+    ("show_opencode", "OpenCode"),
+    ("show_system", "Sistema"),
+    ("show_processes", "Processi"),
+    ("show_weather", "Meteo"),
+    ("show_notifications", "Notifiche"),
+    ("show_clipboard", "Appunti"),
+    ("show_timers", "Timer"),
+    ("show_lyrics", "Testi brano"),
+    ("show_battery", "Batteria"),
+    ("show_volume_hud", "Volume HUD"),
+    ("show_quotas", "Quote"),
+    ("show_calendar_events", "Eventi calendario"),
+    ("show_approvals", "Approvazioni"),
+)
+
+# Features that only arrive in B2-B5: visible but disabled until then.
+PENDING_KEYS = {
+    "show_notifications", "notification_rows", "show_clipboard", "clipboard_max",
+    "show_timers", "show_lyrics", "show_battery", "show_volume_hud", "show_quotas",
+    "show_calendar_events", "calendar_ics", "max_calendar_rows", "show_approvals",
+    "command_hotkey", "record_fps",
+}
+
+AUTO_HIDE = (
+    ("30 secondi", 30000),
+    ("1 minuto", 60000),
+    ("2 minuti", 120000),
+    ("5 minuti", 300000),
+    ("Mai", 0),
+)
+
+
+def _int(value, fallback: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _select(combo: QComboBox, value) -> None:
+    index = combo.findData(value)
+    combo.setCurrentIndex(index if index >= 0 else 0)
+
+
+def _select_kept(combo: QComboBox, value, label: str) -> None:
+    """Keep an unknown current value by adding an item for it."""
+    index = combo.findData(value)
+    if index < 0:
+        combo.addItem(label, value)
+        index = combo.count() - 1
+    combo.setCurrentIndex(index)
+
+
+def _spin(low: int, high: int, value, suffix: str = "",
+          default: int | None = None) -> QSpinBox:
+    box = QSpinBox()
+    box.setRange(low, high)
+    box.setValue(_int(value, low if default is None else default))
+    box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+    if suffix:
+        box.setSuffix(suffix)
+    return box
+
+
+def _suffix(text: str) -> str:
+    return f"{text} ({t('prossimamente')})"
+
+
+def _pending(widget):
+    widget.setEnabled(False)
+    widget.setToolTip(t("Disponibile in un prossimo aggiornamento"))
+    return widget
+
+
+def _form(box: QGroupBox) -> QFormLayout:
+    form = QFormLayout(box)
+    form.setContentsMargins(12, 18, 12, 12)
+    form.setHorizontalSpacing(14)
+    form.setVerticalSpacing(8)
+    return form
+
+
+class SettingsDialog(Dialog):
+    saved = Signal(dict)
+
+    def __init__(self, cfg: dict, parent: QWidget | None = None):
+        super().__init__(t("Impostazioni"), parent)
+        self.cfg = cfg
+        self._saved = False
+        width, height, min_width = 620, 700, 560
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = min(width, max(420, available.width() - 24))
+            height = min(height, max(320, available.height() - 24))
+            min_width = min(min_width, max(420, available.width() - 24))
+        self.setMinimumWidth(min_width)
+        self.resize(width, height)
+
+        try:
+            self._autostart_initial = bool(autostart.is_enabled())
+        except Exception:
+            self._autostart_initial = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 12)
+        root.setSpacing(10)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setAutoFillBackground(False)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(2, 2, 8, 2)
+        body.setSpacing(12)
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+
+        body.addWidget(self._appearance(cfg))
+        body.addWidget(self._panel(cfg))
+        body.addWidget(self._behaviour(cfg))
+        body.addWidget(self._content(cfg))
+        body.addWidget(self._startup())
+        body.addStretch(1)
+
+        footer = QHBoxLayout()
+        note = QLabel(t("Tema e lingua si applicano subito; gli altri valori al "
+                        "riavvio. Le voci disattivate arrivano con i prossimi "
+                        "aggiornamenti."))
+        note.setProperty("muted", True)
+        note.setWordWrap(True)
+        footer.addWidget(note, 1)
+        cancel = QPushButton(t("Annulla"))
+        cancel.clicked.connect(self.reject)
+        save = QPushButton(t("Salva"))
+        save.setDefault(True)
+        save.clicked.connect(self.save)
+        footer.addWidget(cancel)
+        footer.addWidget(save)
+        root.addLayout(footer)
+
+    def _appearance(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Aspetto"))
+        form = _form(box)
+
+        self.theme_combo = QComboBox()
+        for key, label in (("notte", "Notte"), ("chiaro", "Chiaro"), ("vetro", "Vetro")):
+            self.theme_combo.addItem(t(label), key)
+        _select(self.theme_combo, cfg.get("theme") or "notte")
+        form.addRow(t("Tema"), self.theme_combo)
+
+        self.language_combo = QComboBox()
+        self.language_combo.addItem("Italiano", "it")
+        self.language_combo.addItem("English", "en")
+        _select(self.language_combo, cfg.get("language") or "it")
+        form.addRow(t("Lingua"), self.language_combo)
+        return box
+
+    def _panel(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Pannello"))
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(12, 18, 12, 12)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.panel_checks: dict[str, QCheckBox] = {}
+        for index, (key, label) in enumerate(PANEL_ITEMS):
+            if key in PENDING_KEYS:
+                check = QCheckBox(_suffix(t(label)))
+                _pending(check)
+            else:
+                check = QCheckBox(t(label))
+            check.setChecked(bool(cfg.get(key, config.DEFAULT_CONFIG.get(key, True))))
+            self.panel_checks[key] = check
+            grid.addWidget(check, index // 2, index % 2)
+        for column in range(2):
+            grid.setColumnStretch(column, 1)
+        layout.addLayout(grid)
+        return box
+
+    def _behaviour(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Comportamento"))
+        form = _form(box)
+
+        self.auto_hide_combo = QComboBox()
+        for label, ms in AUTO_HIDE:
+            self.auto_hide_combo.addItem(t(label), ms)
+        auto_ms = _int(cfg.get("auto_hide_ms"), config.DEFAULT_CONFIG["auto_hide_ms"])
+        _select_kept(self.auto_hide_combo, auto_ms, f"{auto_ms / 1000:g} s")
+        form.addRow(t("Nascondi dopo"), self.auto_hide_combo)
+
+        self.top_offset = _spin(0, 60, cfg.get("top_offset", 10), " px",
+                                config.DEFAULT_CONFIG["top_offset"])
+        form.addRow(t("Distanza dal bordo"), self.top_offset)
+
+        self.hover_expand_ms = _spin(0, 1000, cfg.get("hover_expand_ms", 160), " ms",
+                                     config.DEFAULT_CONFIG["hover_expand_ms"])
+        form.addRow(t("Ritardo espansione"), self.hover_expand_ms)
+
+        self.hover_collapse_ms = _spin(0, 2000, cfg.get("hover_collapse_ms", 480), " ms",
+                                       config.DEFAULT_CONFIG["hover_collapse_ms"])
+        form.addRow(t("Ritardo chiusura"), self.hover_collapse_ms)
+
+        self.hotzone_px = _spin(0, 40, cfg.get("hotzone_px", 10), " px",
+                                config.DEFAULT_CONFIG["hotzone_px"])
+        form.addRow(t("Altezza hotzone"), self.hotzone_px)
+
+        self.max_calendar_rows = _pending(_spin(
+            1, 6, cfg.get("max_calendar_rows", 3),
+            default=config.DEFAULT_CONFIG["max_calendar_rows"]))
+        form.addRow(_suffix(t("Righe calendario")), self.max_calendar_rows)
+
+        self.notification_rows = _pending(_spin(
+            5, 100, cfg.get("notification_rows", 30),
+            default=config.DEFAULT_CONFIG["notification_rows"]))
+        form.addRow(_suffix(t("Righe notifiche")), self.notification_rows)
+
+        self.clipboard_max = _pending(_spin(
+            5, 200, cfg.get("clipboard_max", 60),
+            default=config.DEFAULT_CONFIG["clipboard_max"]))
+        form.addRow(_suffix(t("Elementi appunti")), self.clipboard_max)
+        return box
+
+    def _content(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Contenuti"))
+        form = _form(box)
+
+        self.weather_city_edit = QLineEdit(str(cfg.get("weather_city") or ""))
+        self.weather_city_edit.setPlaceholderText(t("Città (vuoto = automatico)"))
+        form.addRow(t("Città meteo"), self.weather_city_edit)
+
+        self.calendar_ics_edit = _pending(QLineEdit(str(cfg.get("calendar_ics") or "")))
+        self.calendar_ics_edit.setPlaceholderText(t("file .ics o URL https://"))
+        self.calendar_ics_edit.setProperty("path", True)
+        form.addRow(_suffix(t("Calendario ICS")), self.calendar_ics_edit)
+
+        self.command_hotkey_edit = _pending(QLineEdit(
+            str(cfg.get("command_hotkey") or config.DEFAULT_CONFIG["command_hotkey"])
+        ))
+        self.command_hotkey_edit.setProperty("path", True)
+        form.addRow(_suffix(t("Scorciatoia comandi")), self.command_hotkey_edit)
+
+        self.record_fps_combo = _pending(QComboBox())
+        for fps in (15, 30, 60):
+            self.record_fps_combo.addItem(f"{fps} fps", fps)
+        record_fps = _int(cfg.get("record_fps"), 30)
+        if record_fps not in (15, 30, 60):
+            record_fps = 30
+        _select(self.record_fps_combo, record_fps)
+        form.addRow(_suffix(t("FPS registrazione")), self.record_fps_combo)
+        return box
+
+    def _startup(self) -> QGroupBox:
+        box = QGroupBox(t("Avvio"))
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(12, 18, 12, 12)
+        self.autostart_check = QCheckBox(t("Avvia all'accensione"))
+        self.autostart_check.setChecked(self._autostart_initial)
+        layout.addWidget(self.autostart_check)
+        return box
+
+    def save(self) -> None:
+        if self._saved:
+            return
+        cfg = self.cfg
+        language = str(self.language_combo.currentData() or "it")
+        cfg["theme"] = str(self.theme_combo.currentData() or "notte")
+        cfg["language"] = language
+        cfg["weather_city"] = self.weather_city_edit.text().strip()
+        cfg["calendar_ics"] = self.calendar_ics_edit.text().strip()
+        cfg["command_hotkey"] = self.command_hotkey_edit.text().strip()
+
+        for key, check in self.panel_checks.items():
+            cfg[key] = bool(check.isChecked())
+
+        cfg["auto_hide_ms"] = _int(self.auto_hide_combo.currentData(),
+                                   config.DEFAULT_CONFIG["auto_hide_ms"])
+        for key, box in (
+            ("top_offset", self.top_offset),
+            ("hover_expand_ms", self.hover_expand_ms),
+            ("hover_collapse_ms", self.hover_collapse_ms),
+            ("hotzone_px", self.hotzone_px),
+            ("max_calendar_rows", self.max_calendar_rows),
+            ("notification_rows", self.notification_rows),
+            ("clipboard_max", self.clipboard_max),
+        ):
+            cfg[key] = _int(box.value(), config.DEFAULT_CONFIG[key])
+        cfg["record_fps"] = _int(self.record_fps_combo.currentData(), 30)
+
+        desired = bool(self.autostart_check.isChecked())
+        if desired != self._autostart_initial:
+            try:
+                ok = bool(autostart.set_enabled(desired))
+            except Exception:
+                ok = False
+            if not ok:
+                try:
+                    desired = bool(autostart.is_enabled())
+                except Exception:
+                    desired = False
+                self.autostart_check.setChecked(desired)
+                QMessageBox.warning(
+                    self, t("Avvio automatico"),
+                    t("Impossibile aggiornare l'avvio automatico"),
+                )
+        cfg["autostart"] = desired
+
+        self._saved = True
+        config.save_config(cfg)
+        set_language(language)
+        self.saved.emit(cfg)
+        self.accept()

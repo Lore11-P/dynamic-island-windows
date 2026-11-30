@@ -14,8 +14,9 @@ from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import autostart, config, platform, theme
+from . import autostart, config, i18n, platform, theme
 from .bridge import DownloadBridge
+from .i18n import t
 from .providers.hub import Hub
 from .ui.island import Island
 
@@ -112,6 +113,8 @@ def main() -> None:
         return
 
     cfg = config.load_config()
+    i18n.init_from_config(cfg)
+    theme.apply(cfg.get("theme") or "notte")
     if cfg.get("autostart", True):
         autostart.ensure()
 
@@ -131,13 +134,13 @@ def main() -> None:
 
     hub.start()
 
-    state = {"intent": True, "fs_hidden": False}
+    state = {"intent": True, "fs_hidden": False, "language": i18n.language()}
 
     def show_island() -> None:
         if island._focus_mode:
             tray.showMessage(
-                "Concentrazione attiva",
-                "L'isola resta nascosta. Disattivala dal menu della tray.",
+                t("Concentrazione attiva"),
+                t("L'isola resta nascosta. Disattivala dal menu della tray."),
             )
             return
         state["intent"] = True
@@ -152,8 +155,8 @@ def main() -> None:
 
     def open_map() -> None:
         if island._focus_mode:
-            tray.showMessage("Concentrazione attiva",
-                             "L'isola resta nascosta. Disattivala dal menu della tray.")
+            tray.showMessage(t("Concentrazione attiva"),
+                             t("L'isola resta nascosta. Disattivala dal menu della tray."))
             return
         show_island()
         island._map_view = True
@@ -211,12 +214,52 @@ def main() -> None:
         island.reveal()
 
     tray = QSystemTrayIcon(_tray_icon(), app)
-    tray.setToolTip(config.APP_NAME + " \u00b7 cursore in alto al centro per mostrarla")
+    tray.setToolTip(config.APP_NAME + " \u00b7 "
+                    + t("cursore in alto al centro per mostrarla"))
     if platform.IS_LINUX and not QSystemTrayIcon.isSystemTrayAvailable():
         _log("tray non disponibile: usa il menu col tasto destro sull'isola")
     menu = QMenu()
 
-    act_toggle = menu.addAction("Mostra / Nascondi")
+    auto_actions: list[tuple[int, object]] = []
+
+    def apply_settings(_saved: dict) -> None:
+        language = str(cfg.get("language") or "it")
+        theme.apply(cfg.get("theme") or "notte")
+        i18n.set_language(language)
+        try:
+            startup = bool(autostart.is_enabled())
+        except Exception:
+            startup = bool(cfg.get("autostart"))
+        cfg["autostart"] = startup
+        act_startup.blockSignals(True)
+        act_startup.setChecked(startup)
+        act_startup.blockSignals(False)
+        current_auto = int(cfg.get("auto_hide_ms", 60000))
+        for ms, action in auto_actions:
+            action.blockSignals(True)
+            action.setChecked(ms == current_auto)
+            action.blockSignals(False)
+        island.update()
+        tray.setIcon(_tray_icon())
+        if language != state["language"]:
+            tray.showMessage(
+                config.APP_NAME,
+                t("La lingua sar\u00e0 applicata completamente al prossimo avvio."),
+            )
+        state["language"] = language
+
+    def open_settings() -> None:
+        from .ui.settings import SettingsDialog
+
+        dialog = SettingsDialog(cfg)
+        dialog.saved.connect(apply_settings)
+        dialog.exec()
+
+    act_settings = menu.addAction(t("Impostazioni\u2026"))
+    act_settings.triggered.connect(open_settings)
+    menu.addSeparator()
+
+    act_toggle = menu.addAction(t("Mostra / Nascondi"))
     act_toggle.triggered.connect(toggle_island)
 
     def toggle_expand() -> None:
@@ -226,13 +269,13 @@ def main() -> None:
         island._pinned = island._expanded
         island.update()
 
-    act_expand = menu.addAction("Espandi / Comprimi")
+    act_expand = menu.addAction(t("Espandi / Comprimi"))
     act_expand.triggered.connect(toggle_expand)
 
-    act_map = menu.addAction("Mappa del lavoro")
+    act_map = menu.addAction(t("Mappa del lavoro"))
     act_map.triggered.connect(open_map)
 
-    act_focus = menu.addAction("Modalit\u00e0 concentrazione")
+    act_focus = menu.addAction(t("Modalit\u00e0 concentrazione"))
     act_focus.setCheckable(True)
     act_focus.setChecked(bool(cfg.get("focus_mode", False)))
     act_focus.toggled.connect(island.set_focus_mode)
@@ -245,15 +288,15 @@ def main() -> None:
         config.save_config(cfg)
         if value:
             tray.showMessage(
-                "Concentrazione attiva",
-                "L'isola resta nascosta. Riattivala da menu \u2192 Modalit\u00e0 concentrazione.",
+                t("Concentrazione attiva"),
+                t("L'isola resta nascosta. Riattivala da menu \u2192 Modalit\u00e0 concentrazione."),
             )
 
     island.focus_changed.connect(sync_focus)
 
     menu.addSeparator()
 
-    act_fs = menu.addAction("Nascondi a schermo intero")
+    act_fs = menu.addAction(t("Nascondi a schermo intero"))
     act_fs.setCheckable(True)
     act_fs.setChecked(bool(cfg.get("hide_fullscreen", True)))
     act_fs.setEnabled(platform.IS_WINDOWS)
@@ -268,19 +311,20 @@ def main() -> None:
         else:
             island.reveal()
 
-    auto_menu = menu.addMenu("Nascondi dopo")
+    auto_menu = menu.addMenu(t("Nascondi dopo"))
     auto_group = QActionGroup(auto_menu)
     auto_group.setExclusive(True)
     current_auto = int(cfg.get("auto_hide_ms", 60000))
-    for label, ms in (("30 secondi", 30000), ("1 minuto", 60000),
-                      ("2 minuti", 120000), ("5 minuti", 300000), ("Mai", 0)):
+    for label, ms in ((t("30 secondi"), 30000), (t("1 minuto"), 60000),
+                      (t("2 minuti"), 120000), (t("5 minuti"), 300000), (t("Mai"), 0)):
         act = auto_menu.addAction(label)
         act.setCheckable(True)
         act.setChecked(current_auto == ms)
         auto_group.addAction(act)
+        auto_actions.append((ms, act))
         act.triggered.connect(lambda checked=False, value=ms: set_auto_hide_ms(value))
 
-    act_startup = menu.addAction("Avvia all'accensione")
+    act_startup = menu.addAction(t("Avvia all'accensione"))
     act_startup.setCheckable(True)
     act_startup.setChecked(autostart.is_enabled())
 
@@ -288,26 +332,27 @@ def main() -> None:
         ok = autostart.set_enabled(bool(value))
         if not ok:
             act_startup.setChecked(autostart.is_enabled())
-            tray.showMessage("Dynamic Island", "Impossibile aggiornare l'avvio automatico")
+            tray.showMessage(config.APP_NAME,
+                             t("Impossibile aggiornare l'avvio automatico"))
             return
         cfg["autostart"] = bool(value)
         config.save_config(cfg)
 
     act_startup.triggered.connect(set_startup)
 
-    act_move = menu.addAction("Sposta sul monitor attivo")
+    act_move = menu.addAction(t("Sposta sul monitor attivo"))
     act_move.triggered.connect(lambda: island.move_to(QGuiApplication.screenAt(QCursor.pos())))
 
-    act_add = menu.addAction("Aggiungi file\u2026")
+    act_add = menu.addAction(t("Aggiungi file\u2026"))
     act_add.triggered.connect(island.add_files_dialog)
 
-    act_clear = menu.addAction("Svuota file")
+    act_clear = menu.addAction(t("Svuota file"))
     act_clear.triggered.connect(lambda: hub.shelf.clear())
 
-    act_test = menu.addAction("Prova notifica")
+    act_test = menu.addAction(t("Prova notifica"))
     act_test.triggered.connect(lambda: island.show_notification({
         "kind": "complete",
-        "title": "Download completato",
+        "title": t("Download completato"),
         "subtitle": "blender-4.5.1-windows-x64.msi",
         "accent": theme.GREEN,
     }))
@@ -334,42 +379,42 @@ def main() -> None:
                 except Exception:
                     continue
         tray.showMessage(
-            "Estensione Chrome",
-            "Attiva Modalit\u00e0 sviluppatore, scegli \u201cCarica estensione non "
-            "pacchettizzata\u201d e seleziona la cartella extension.",
+            t("Estensione Chrome"),
+            t("Attiva Modalit\u00e0 sviluppatore, scegli \u201cCarica estensione non "
+              "pacchettizzata\u201d e seleziona la cartella extension."),
         )
 
-    act_ext = menu.addAction("Estensione Chrome\u2026")
+    act_ext = menu.addAction(t("Estensione Chrome\u2026"))
     act_ext.triggered.connect(open_extension_help)
 
     def enable_cpu_temp() -> None:
         if platform.IS_LINUX:
             tray.showMessage(
-                "Temperatura CPU",
-                "Su Linux la temperatura viene letta automaticamente da /sys.",
+                t("Temperatura CPU"),
+                t("Su Linux la temperatura viene letta automaticamente da /sys."),
             )
             return
         script = Path(__file__).resolve().parent.parent / "scripts" / "setup_cpu_temp.ps1"
         if not script.exists():
-            tray.showMessage("Temperatura CPU", "Script di configurazione non trovato.")
+            tray.showMessage(t("Temperatura CPU"), t("Script di configurazione non trovato."))
             return
         result = ctypes.windll.shell32.ShellExecuteW(
             None, "runas", "powershell.exe",
             f'-NoProfile -ExecutionPolicy Bypass -File "{script}"', None, 1,
         )
         if result <= 32:
-            tray.showMessage("Temperatura CPU", "Configurazione annullata.")
+            tray.showMessage(t("Temperatura CPU"), t("Configurazione annullata."))
         else:
             tray.showMessage(
-                "Temperatura CPU",
-                "Conferma il prompt di Windows: tra qualche secondo compare la temperatura.",
+                t("Temperatura CPU"),
+                t("Conferma il prompt di Windows: tra qualche secondo compare la temperatura."),
             )
 
-    act_cpu = menu.addAction("Temperatura CPU\u2026")
+    act_cpu = menu.addAction(t("Temperatura CPU\u2026"))
     act_cpu.triggered.connect(enable_cpu_temp)
 
     menu.addSeparator()
-    act_quit = menu.addAction("Esci")
+    act_quit = menu.addAction(t("Esci"))
     act_quit.triggered.connect(app.quit)
 
     tray.setContextMenu(menu)

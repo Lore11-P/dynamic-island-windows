@@ -9,6 +9,7 @@ from PySide6.QtGui import (QColor, QFontMetrics, QGuiApplication, QLinearGradien
 from PySide6.QtWidgets import QWidget
 
 from .. import icons, theme
+from ..i18n import t
 
 SIZE = 340
 CENTER = 170.0
@@ -45,7 +46,7 @@ class ConvertWheel(QWidget):
         for title, items in groups:
             available = [item for item in items if item.get("available")]
             if available:
-                self._categories.append((title, available))
+                self._categories.append((t(title), available))
         self._active = 0
         self._hover_index = -1
         self._hover_tab = -1
@@ -154,8 +155,8 @@ class ConvertWheel(QWidget):
                 p.setBrush(theme.alpha(theme.ACCENT, 34))
                 p.setPen(QPen(theme.alpha(theme.ACCENT, 150), 1.0))
             else:
-                p.setBrush(QColor(255, 255, 255, 6))
-                p.setPen(QPen(QColor(255, 255, 255, 14), 1.0))
+                p.setBrush(theme.alpha(theme.TEXT, 6))
+                p.setPen(QPen(theme.alpha(theme.TEXT, 14), 1.0))
             p.drawPath(path)
 
             step = 360.0 / max(1, count)
@@ -178,7 +179,7 @@ class ConvertWheel(QWidget):
         self._text(p, QRectF(hub.left(), CENTER - 22.0, hub.width(), 20.0),
                    self._source_ext, self._f(13, 600), theme.TEXT,
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
-        subtitle = "scegli formato" if self._categories else "nessun formato"
+        subtitle = t("scegli formato") if self._categories else t("nessun formato")
         self._text(p, QRectF(hub.left() + 4.0, CENTER + 3.0, hub.width() - 8.0, 14.0),
                    subtitle, self._f(9, 500), theme.TEXT3,
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
@@ -192,7 +193,7 @@ class ConvertWheel(QWidget):
             rect = self._tab_rects[index]
             active = index == self._active
             hover = index == self._hover_tab
-            p.setBrush(QColor(16, 16, 19, 240))
+            p.setBrush(theme.alpha(theme.BG_MID, 240))
             p.setPen(QPen(theme.BORDER, 1.0))
             p.drawRoundedRect(rect, 11.0, 11.0)
             if active:

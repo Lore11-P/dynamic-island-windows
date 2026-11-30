@@ -8,6 +8,8 @@ import urllib.request
 
 from PySide6.QtCore import QObject, Signal
 
+from ..i18n import language, t
+
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     "?latitude={lat}&longitude={lon}"
@@ -16,7 +18,7 @@ WEATHER_URL = (
 )
 GEOCODE_URL = (
     "https://geocoding-api.open-meteo.com/v1/search"
-    "?name={name}&count=1&language=it&format=json"
+    "?name={name}&count=1&language={lang}&format=json"
 )
 LOCATE_URL = "https://ipapi.co/json/"
 
@@ -126,7 +128,7 @@ class WeatherProvider(QObject):
             "temp": temp,
             "feels": float(feels) if feels is not None else None,
             "code": code,
-            "desc": DESCRIPTIONS.get(code, "Meteo"),
+            "desc": t(DESCRIPTIONS.get(code, "Meteo")),
             "icon": _icon(code, day),
             "city": city,
             "wind": float(wind) if wind is not None else None,
@@ -147,7 +149,8 @@ class WeatherProvider(QObject):
             self._place = (lat, lon, city)
             return self._place
         if city:
-            payload = self._get_json(GEOCODE_URL.format(name=urllib.parse.quote(city)))
+            payload = self._get_json(GEOCODE_URL.format(
+                name=urllib.parse.quote(city), lang=language()))
             results = payload.get("results") if isinstance(payload, dict) else None
             if isinstance(results, list) and results:
                 item = results[0]

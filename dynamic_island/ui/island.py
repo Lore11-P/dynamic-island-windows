@@ -17,6 +17,8 @@ from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
 from .. import config, icons, platform, theme
+from ..i18n import (DAYS_IT, MONTHS_IT, WEEK_IT, day_name, month_name, t,
+                    week_letters)
 from ..spring import Ease, Spring
 from .art import ArtCache
 from .wheel import ConvertWheel
@@ -27,12 +29,6 @@ TOP = 10
 GAP = 8
 MAX_W = 1360
 MAX_CARD_H = WINDOW_H - TOP - 24
-
-MONTHS_IT = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
-             "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
-DAYS_IT = ("luned\u00ec", "marted\u00ec", "mercoled\u00ec", "gioved\u00ec",
-           "venerd\u00ec", "sabato", "domenica")
-WEEK_IT = ("L", "M", "M", "G", "V", "S", "D")
 
 MAP_SOURCES = ("", "opencode", "claude", "codex", "cursor")
 MAP_SOURCE_LABELS = {
@@ -167,12 +163,20 @@ class Island(QWidget):
         self._update_input_mask(*self._rects())
 
     # ------------------------------------------------------------------ setup
+    def _offset_y(self, geo) -> int:
+        try:
+            offset = int(self.cfg.get("top_offset", 10))
+        except (TypeError, ValueError):
+            offset = 10
+        y = geo.top() + max(0, offset - TOP)
+        return max(geo.top(), min(y, geo.bottom() - self.height() + 1))
+
     def move_to(self, screen=None) -> None:
         scr = screen or QGuiApplication.primaryScreen()
         if scr is None:
             return
         geo = scr.availableGeometry()
-        self.move(geo.center().x() - self.width() // 2, geo.top())
+        self.move(geo.center().x() - self.width() // 2, self._offset_y(geo))
 
     def _snap_geometry(self) -> None:
         w, h, r, c = self._target()
@@ -500,7 +504,7 @@ class Island(QWidget):
                 if y > top:
                     y += gap
                 connected = sum(1 for d in bt if d.get("connected"))
-                value = "spento" if self.hub.bluetooth_radio == "Off" else f"{connected}/{len(bt)}"
+                value = t("spento") if self.hub.bluetooth_radio == "Off" else f"{connected}/{len(bt)}"
                 rows.append(("bt_header", y, 24.0, value))
                 y += 24.0
                 shown = bt[:max_bt]
@@ -579,7 +583,7 @@ class Island(QWidget):
                     pct = float(meter.get("percent") or 0.0)
                 except (TypeError, ValueError):
                     pct = 0.0
-                rows.append((label, pct, bool(meter.get("limited"))))
+                rows.append((t(label), pct, bool(meter.get("limited"))))
             return rows, "Go"
         for budget in (usage.get("budgets") or [])[:2]:
             if not isinstance(budget, dict):
@@ -734,7 +738,7 @@ class Island(QWidget):
         text_x = art.right() + 10.0
         text_w = max(10.0, rect.right() - pad - wave_w - 10.0 - text_x)
         self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
-                   media.get("title") or "Sconosciuto", self._f(12, 600), theme.TEXT,
+                   media.get("title") or t("Sconosciuto"), self._f(12, 600), theme.TEXT,
                    elide=True)
         self._text(p, QRectF(text_x, rect.top() + 26, text_w, 14),
                    media.get("artist") or media.get("app") or "", self._f(11),
@@ -763,7 +767,7 @@ class Island(QWidget):
         text_x = ring.right() + 10.0
         text_w = max(10.0, rect.right() - pad - right_w - text_x)
         self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
-                   item.get("name") or "Download", self._f(12, 600), theme.TEXT, elide=True)
+                   item.get("name") or t("Download"), self._f(12, 600), theme.TEXT, elide=True)
         subtitle = item.get("subtitle") or ""
         if len(self.hub.downloads) > 1:
             subtitle += f"  +{len(self.hub.downloads) - 1}"
@@ -788,7 +792,7 @@ class Island(QWidget):
         text_x = icon_rect.right() + 10.0
         text_w = max(10.0, rect.right() - pad - right_w - text_x)
         self._text(p, QRectF(text_x, rect.top() + 8, text_w, 16),
-                   item.get("activity") or "working", self._f(12, 600), theme.TEXT,
+                   item.get("activity") or t("working"), self._f(12, 600), theme.TEXT,
                    elide=True)
         line2 = f"{item.get('agent')} \u00b7 {item.get('title')}"
         self._text(p, QRectF(text_x, rect.top() + 26, text_w, 14), line2,
@@ -816,11 +820,14 @@ class Island(QWidget):
         tx = icon.right() + 10.0
         tw = rect.right() - pad - tx
         self._text(p, QRectF(tx, rect.top() + 8, tw, 16),
-                   first.get("name") or "File", self._f(12, 600), theme.TEXT, elide=True)
+                   first.get("name") or t("File"), self._f(12, 600), theme.TEXT, elide=True)
         count = len(files)
-        sub = "1 file" if count == 1 else f"{count} file"
+        if count == 1:
+            sub = "1 " + t("file")
+        else:
+            sub = f"{count} " + t("files")
         if not first.get("exists"):
-            sub = "Non trovato"
+            sub = t("Non trovato")
         self._text(p, QRectF(tx, rect.top() + 26, tw, 14), sub,
                    self._f(11), theme.TEXT2, elide=True)
 
@@ -845,9 +852,9 @@ class Island(QWidget):
                    first.get("name") or "Bluetooth", self._f(12, 600), theme.TEXT,
                    elide=True)
         if len(devices) == 1:
-            sub = f"{first.get('category') or 'Bluetooth'} \u00b7 Connesso"
+            sub = f"{first.get('category') or 'Bluetooth'} \u00b7 {t('Connesso')}"
         else:
-            sub = f"{len(devices)} dispositivi connessi"
+            sub = f"{len(devices)} " + t("dispositivi connessi")
         self._text(p, QRectF(tx, rect.top() + 26, tw, 14), sub,
                    self._f(11), theme.TEXT2, elide=True)
 
@@ -901,7 +908,7 @@ class Island(QWidget):
         label = str(count) if count < 10 else "9+"
         badge = QRectF(circle.right() - 28.0, circle.bottom() - 21.0, 26.0, 17.0)
         p.setPen(QPen(theme.BORDER, 1.0))
-        p.setBrush(QColor(8, 8, 10, 236))
+        p.setBrush(theme.alpha(theme.BG_BOTTOM, 236))
         p.drawRoundedRect(badge, 4.0, 4.0)
         self._text(p, badge, label, self._f(10, 500), theme.TEXT,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
@@ -989,9 +996,9 @@ class Island(QWidget):
         text_x = icon_rect.right() + 12.0
         text_w = rect.right() - text_x - 16.0
         self._text(p, QRectF(text_x, rect.top() + 10, text_w, 18),
-                   "Concentrazione attiva", self._f(13, 600), theme.TEXT, elide=True)
+                   t("Concentrazione attiva"), self._f(13, 600), theme.TEXT, elide=True)
         self._text(p, QRectF(text_x, rect.top() + 29, text_w, 15),
-                   "Clicca per disattivare", self._f(11), theme.TEXT2, elide=True)
+                   t("Clicca per disattivare"), self._f(11), theme.TEXT2, elide=True)
 
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.alpha(accent, 170))
@@ -1015,7 +1022,7 @@ class Island(QWidget):
             kind = item.get("kind")
             accent = item.get("accent") or theme.ACCENT
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 255, 255, 8))
+            p.setBrush(theme.alpha(theme.TEXT, 8))
             p.drawEllipse(center, radius, radius)
             if kind in ("media", "download", "agent", "convert"):
                 ring = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
@@ -1070,7 +1077,7 @@ class Island(QWidget):
             elif kind == "sys_disk":
                 self._paint_sys_disk(p, block[1], block[2])
             elif kind == "dl_header":
-                self._paint_header(p, block[1], "Download", block[2])
+                self._paint_header(p, block[1], t("Download"), block[2])
             elif kind == "dl_rows":
                 self._paint_download_rows(p, block[1], block[2], origin, mouse)
             elif kind == "ag_header":
@@ -1078,15 +1085,15 @@ class Island(QWidget):
             elif kind == "ag_rows":
                 self._paint_agent_rows(p, block[1], block[2], origin, mouse)
             elif kind == "oc_header":
-                self._paint_header_value(p, block[1], "OpenCode", block[2])
+                self._paint_header_value(p, block[1], t("OpenCode"), block[2])
             elif kind == "oc_rows":
                 self._paint_opencode_rows(p, block[1], block[2])
             elif kind == "sys_header":
-                self._paint_header_value(p, block[1], "Sistema", block[2])
+                self._paint_header_value(p, block[1], t("Sistema"), block[2])
             elif kind == "sys_cells":
                 self._paint_system_cells(p, block[1], block[2])
             elif kind == "bt_header":
-                self._paint_header_value(p, block[1], "Bluetooth", block[2])
+                self._paint_header_value(p, block[1], t("Bluetooth"), block[2])
             elif kind == "bt_rows":
                 self._paint_bluetooth_rows(p, block[1], block[2], origin, mouse)
             elif kind == "file_header":
@@ -1103,17 +1110,17 @@ class Island(QWidget):
 
     def _paint_date(self, p: QPainter, rect: QRectF) -> None:
         now = datetime.datetime.now()
-        text = f"{DAYS_IT[now.weekday()]} {now.day} {MONTHS_IT[now.month - 1]}"
+        text = f"{day_name(now.weekday())} {now.day} {month_name(now.month - 1)}"
         self._text(p, rect, text, self._f(11), theme.TEXT2)
 
     def _paint_calendar(self, p: QPainter, rect: QRectF) -> None:
         now = datetime.datetime.now()
-        title = f"{MONTHS_IT[now.month - 1].capitalize()} {now.year}"
+        title = f"{month_name(now.month - 1, capitalize=True)} {now.year}"
         self._text(p, QRectF(rect.left(), rect.top(), rect.width(), 16.0), title,
                    self._f(11, 600), theme.TEXT2)
         cell_w = rect.width() / 7.0
         y = rect.top() + 18.0
-        for index, letter in enumerate(WEEK_IT):
+        for index, letter in enumerate(week_letters()):
             self._text(p, QRectF(rect.left() + index * cell_w, y, cell_w, 12.0),
                        letter, self._f(9), theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
@@ -1145,23 +1152,24 @@ class Island(QWidget):
         hours, rem = divmod(rem, 3600)
         minutes = rem // 60
         if days:
-            text = f"Attivo da {days}g {hours}h"
+            text = f"{t('Attivo da')} {days}{t('g')} {hours}h"
         elif hours:
-            text = f"Attivo da {hours}h {minutes}m"
+            text = f"{t('Attivo da')} {hours}h {minutes}m"
         else:
-            text = f"Attivo da {minutes}m"
+            text = f"{t('Attivo da')} {minutes}m"
         self._text(p, rect, text, self._f(10), theme.TEXT3)
 
     def _paint_sys_disk(self, p: QPainter, rect: QRectF, info: dict) -> None:
         total = int(info.get("disk_total") or 0)
         free = int(info.get("disk_free") or 0)
         pct = float(info.get("disk") or 0.0)
-        disk_label = "Disco C:" if platform.IS_WINDOWS else "Disco /"
+        disk_label = t("Disco C:") if platform.IS_WINDOWS else t("Disco /")
         self._text(p, QRectF(rect.left(), rect.top(), 62.0, 22.0), disk_label,
                    self._f(10), theme.TEXT3)
         value = "\u2014"
         if total > 0:
-            value = f"{free / float(2 ** 30):.0f} GB liberi / {total / float(2 ** 30):.0f} GB"
+            value = (f"{free / float(2 ** 30):.0f} GB {t('liberi')} / "
+                     f"{total / float(2 ** 30):.0f} GB")
         self._text(p, QRectF(rect.left() + 62.0, rect.top(), rect.width() - 62.0, 22.0),
                    value, self._f(10, 500), theme.TEXT2,
                    align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
@@ -1209,7 +1217,7 @@ class Island(QWidget):
             p.setBrush(accent)
             p.drawRoundedRect(QRectF(bar.left(), bar.top(), max(3.0, bar.width() * progress), 4.0),
                               2.0, 2.0)
-            p.setBrush(QColor(237, 237, 237, 230))
+            p.setBrush(theme.alpha(theme.TEXT, 230))
             p.drawEllipse(QPointF(bar.left() + bar.width() * progress, bar.center().y()),
                           2.5, 2.5)
 
@@ -1239,12 +1247,12 @@ class Island(QWidget):
 
         playing = media.get("status") == "Playing"
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(237, 237, 237, 255 if play_r.contains(mouse) else 242))
+        p.setBrush(theme.alpha(theme.TEXT, 255 if play_r.contains(mouse) else 242))
         p.drawEllipse(play_r)
         if playing:
-            icons.pause(p, play_r.adjusted(9, 9, -9, -9), QColor(8, 8, 10))
+            icons.pause(p, play_r.adjusted(9, 9, -9, -9), theme.BG_MID)
         else:
-            icons.play(p, play_r.adjusted(8, 8, -8, -8), QColor(8, 8, 10))
+            icons.play(p, play_r.adjusted(8, 8, -8, -8), theme.BG_MID)
 
     def _paint_header(self, p: QPainter, rect: QRectF, label: str, count: int) -> None:
         self._paint_header_value(p, rect, label, str(count))
@@ -1255,8 +1263,9 @@ class Island(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.ROW_HOVER)
             p.drawRoundedRect(rect.adjusted(-8, 0, 8, 0), 7.0, 7.0)
-        self._text(p, rect, "Agenti", self._f(11, 500), theme.TEXT3)
-        value = f"{count}  \u00b7  mappa \u203a" if count else "mappa \u203a"
+        self._text(p, rect, t("Agenti"), self._f(11, 500), theme.TEXT3)
+        map_label = t("mappa")
+        value = f"{count}  \u00b7  {map_label} \u203a" if count else f"{map_label} \u203a"
         self._text(p, rect, value, self._f(10, 500), theme.ACCENT,
                    align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._row_hits.append((rect.translated(origin), "mappanel:agents"))
@@ -1348,7 +1357,7 @@ class Island(QWidget):
                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), sep)
             self._text(p, QRectF(row.left() + 32.0 + agent_w + sep_w, row.top() + 1.0,
                                  remaining, 16),
-                       item.get("activity") or "working", activity_font, theme.TEXT, elide=True)
+                       item.get("activity") or t("working"), activity_font, theme.TEXT, elide=True)
 
             self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
                        item.get("title") or "", self._f(11), theme.TEXT3, elide=True)
@@ -1377,7 +1386,7 @@ class Island(QWidget):
             p.setBrush(theme.ROW_HOVER)
             p.drawRoundedRect(rect.adjusted(-8, 0, 8, 0), 7.0, 7.0)
         self._text(p, QRectF(rect.left(), rect.top(), rect.width() - 18.0, rect.height()),
-                   "Mappa del lavoro", self._f(11.5, 500), theme.TEXT2)
+                   t("Mappa del lavoro"), self._f(11.5, 500), theme.TEXT2)
         cx = rect.right() - 7.0
         cy = rect.center().y()
         p.setPen(QPen(theme.TEXT3, 1.5))
@@ -1391,7 +1400,7 @@ class Island(QWidget):
         p.setBrush(theme.alpha(theme.TEXT, 5))
         p.drawRoundedRect(rect, 8.0, 8.0)
         if not weather:
-            self._text(p, rect.adjusted(10, 0, -10, 0), "Meteo in caricamento\u2026",
+            self._text(p, rect.adjusted(10, 0, -10, 0), t("Meteo in caricamento\u2026"),
                        self._f(10), theme.TEXT3)
             return
         icon_rect = QRectF(rect.left() + 4.0, rect.center().y() - 13.0, 26.0, 26.0)
@@ -1429,7 +1438,7 @@ class Island(QWidget):
                          pixmap, QRectF(pixmap.rect()))
         self._text(p, QRectF(rect.left() + 20.0, rect.top(), cells["cpu"].left() - rect.left()
                              - 20.0, rect.height()),
-                   "Processi", self._f(11, 500), theme.TEXT3, elide=True)
+                   t("Processi"), self._f(11, 500), theme.TEXT3, elide=True)
         for key, _width, label in PROC_CELLS:
             cell = cells[key]
             active = self._proc_sort == key
@@ -1441,7 +1450,7 @@ class Island(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(theme.ROW_HOVER)
                 p.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 6.0, 6.0)
-            self._text(p, cell.adjusted(0, 0, -3, 0), label, self._f(9, 600),
+            self._text(p, cell.adjusted(0, 0, -3, 0), t(label), self._f(9, 600),
                        theme.ACCENT if active else theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._buttons.append((cell.translated(origin), f"procsort:{key}"))
@@ -1457,7 +1466,7 @@ class Island(QWidget):
                 p.drawRoundedRect(row.adjusted(-8, 1, 8, -1), 7.0, 7.0)
             self._text(p, QRectF(row.left(), row.top(), cells["cpu"].left() - row.left() - 4.0,
                                  row.height()),
-                       item.get("name") or "Processo", self._f(10.5, 500), theme.TEXT,
+                       item.get("name") or t("Processo"), self._f(10.5, 500), theme.TEXT,
                        elide=True)
             values = {
                 "cpu": f"{float(item.get('cpu') or 0.0):.0f}%",
@@ -1472,16 +1481,16 @@ class Island(QWidget):
                            align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def _paint_proc_empty(self, p: QPainter, rect: QRectF) -> None:
-        self._text(p, rect, "Nessun processo", self._f(10), theme.TEXT3,
+        self._text(p, rect, t("Nessun processo"), self._f(10), theme.TEXT3,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
     def _paint_proc_footer(self, p: QPainter, rect: QRectF) -> None:
         count = int(self.hub.processes_count or 0)
         if count:
-            self._text(p, rect, f"{count} processi", self._f(9), theme.TEXT3)
+            self._text(p, rect, f"{count} {t('processi')}", self._f(9), theme.TEXT3)
         rate = self.hub.net_rate
         if rate and rate > 0:
-            self._text(p, rect, "rete " + theme.format_speed(rate), self._f(9),
+            self._text(p, rect, t("rete") + " " + theme.format_speed(rate), self._f(9),
                        theme.TEXT3, align=Qt.AlignmentFlag.AlignRight
                        | Qt.AlignmentFlag.AlignVCenter)
 
@@ -1524,8 +1533,8 @@ class Island(QWidget):
 
         header = rects["map_header"]
         self._text(p, QRectF(header.left(), header.top(), 172.0, header.height()),
-                   "Mappa del lavoro", self._f(13, 600), theme.TEXT)
-        title = session.get("title") or "nessuna chat"
+                   t("Mappa del lavoro"), self._f(13, 600), theme.TEXT)
+        title = session.get("title") or t("nessuna chat")
         self._text(p, QRectF(header.left() + 176.0, header.top(), header.width() - 268.0,
                              header.height()),
                    "\u00b7 " + title, self._f(10.5), theme.TEXT3, elide=True)
@@ -1534,7 +1543,7 @@ class Island(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.ROW_HOVER)
             p.drawRoundedRect(back, 7.0, 7.0)
-        self._text(p, back, "\u2039 Indietro", self._f(10.5), theme.TEXT2,
+        self._text(p, back, "\u2039 " + t("Indietro"), self._f(10.5), theme.TEXT2,
                    align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._buttons.append((back.translated(origin), "map:close"))
 
@@ -1544,14 +1553,15 @@ class Island(QWidget):
         p.drawRoundedRect(canvas, 14.0, 14.0)
 
         if not board:
-            self._text(p, canvas.adjusted(20, 0, -20, 0), "Nessuna chat OpenCode",
+            self._text(p, canvas.adjusted(20, 0, -20, 0), t("Nessuna chat OpenCode"),
                        self._f(12), theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignCenter)
         else:
             meta = model.get("name") or ""
             steps = int(board.get("steps") or 0)
             if steps:
-                meta = f"{meta} \u00b7 {steps} passi" if meta else f"{steps} passi"
+                meta = (f"{meta} \u00b7 {steps} {t('passi')}" if meta
+                        else f"{steps} {t('passi')}")
             self._text(p, QRectF(canvas.left() + 12.0, canvas.top() + 6.0,
                                  canvas.width() - 24.0, 14.0),
                        meta, self._f(9.5), theme.TEXT3, elide=True)
@@ -1562,26 +1572,26 @@ class Island(QWidget):
         chats_header = rects["map_chats_header"]
         if self._map_panel == "agents":
             subagents = board.get("subagents") or []
-            self._text(p, chats_header, f"Subagenti {len(subagents)}" if subagents else "Subagenti",
-                       self._f(11, 500), theme.TEXT3)
+            self._text(p, chats_header, f"{t('Subagenti')} {len(subagents)}" if subagents
+                       else t("Subagenti"), self._f(11, 500), theme.TEXT3)
             chip = QRectF(chats_header.right() - 80.0, chats_header.top() + 1.0, 80.0, 22.0)
             if chip.contains(mouse):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(theme.ROW_HOVER)
                 p.drawRoundedRect(chip, 7.0, 7.0)
-            self._text(p, chip, "\u2039 Chat", self._f(9.5, 500), theme.TEXT3,
+            self._text(p, chip, "\u2039 " + t("Chat"), self._f(9.5, 500), theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._buttons.append((chip.translated(origin), "mappanel:chats"))
             self._paint_map_subagents(p, rects["map_chats"], mouse)
         else:
-            self._text(p, chats_header, "Chat", self._f(11, 500), theme.TEXT3)
+            self._text(p, chats_header, t("Chat"), self._f(11, 500), theme.TEXT3)
             chip = QRectF(chats_header.right() - 96.0, chats_header.top() + 1.0, 96.0, 22.0)
             if chip.contains(mouse):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(theme.ROW_HOVER)
                 p.drawRoundedRect(chip, 7.0, 7.0)
             source_label = MAP_SOURCE_LABELS.get(self._map_source, "Tutte")
-            self._text(p, chip, source_label + "  \u203a", self._f(9.5, 500),
+            self._text(p, chip, t(source_label) + "  \u203a", self._f(9.5, 500),
                        theme.ACCENT if self._map_source else theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._buttons.append((chip.translated(origin), "mapsource:next"))
@@ -1659,7 +1669,7 @@ class Island(QWidget):
         context = board.get("context") or {}
         pct = context.get("percent")
         p.setPen(QPen(theme.alpha(theme.ACCENT, 90), 1.2))
-        p.setBrush(QColor(13, 13, 15, 238))
+        p.setBrush(theme.alpha(theme.BG_MID, 238))
         p.drawEllipse(center, 30.0, 30.0)
         ring = QRectF(center.x() - 36.0, center.y() - 36.0, 72.0, 72.0)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1712,7 +1722,7 @@ class Island(QWidget):
         labels = {s.get("id"): s.get("label") or "" for s in ((board or {}).get("stations") or [])}
         if not feed:
             self._text(p, QRectF(rect.left() + 4.0, rect.top() + 6.0, rect.width(), 20.0),
-                       "Nessuna attivit\u00e0 recente", self._f(10.5), theme.TEXT3)
+                       t("Nessuna attivit\u00e0 recente"), self._f(10.5), theme.TEXT3)
             return
         for index, item in enumerate(feed[:4]):
             row = QRectF(rect.left(), rect.top() + index * 28.0, rect.width(), 28.0)
@@ -1744,7 +1754,7 @@ class Island(QWidget):
         subagents = board.get("subagents") or []
         if not subagents:
             self._text(p, QRectF(rect.left(), rect.top() + 8.0, rect.width(), 22.0),
-                       "Nessun subagente", self._f(11), theme.TEXT3)
+                       t("Nessun subagente"), self._f(11), theme.TEXT3)
             return
         now_ms = int(board.get("now_ms") or time.time() * 1000)
         for index, item in enumerate(subagents[:9]):
@@ -1761,7 +1771,7 @@ class Island(QWidget):
             p.drawEllipse(QPointF(row.left() + 8.0, row.center().y()), 3.2, 3.2)
 
             right_w = 54.0
-            title = item.get("title") or item.get("agent") or "Subagente"
+            title = item.get("title") or item.get("agent") or t("Subagente")
             self._text(p, QRectF(row.left() + 20.0, row.top() + 4.0,
                                  row.width() - 20.0 - right_w, 17.0),
                        title, self._f(11.5, 500),
@@ -1782,8 +1792,9 @@ class Island(QWidget):
             else:
                 updated = int(item.get("updated_ms") or 0)
                 age = max(0, int((now_ms - updated) / 1000))
-                stamp = ("ora" if age < 60 else f"{age // 60}m" if age < 3600
-                         else f"{age // 3600}h" if age < 86400 else f"{age // 86400}g")
+                stamp = (t("ora") if age < 60 else f"{age // 60}m" if age < 3600
+                         else f"{age // 3600}h" if age < 86400
+                         else f"{age // 86400}{t('g')}")
             if stamp:
                 self._text(p, QRectF(row.right() - 52.0, row.top(), 52.0, row.height()),
                            stamp, self._f(10), theme.TEXT3,
@@ -1791,7 +1802,8 @@ class Island(QWidget):
         if len(subagents) > 9:
             row = QRectF(rect.left(), rect.top() + 9 * 40.0, rect.width(), 40.0)
             self._text(p, QRectF(row.left() + 20.0, row.top(), row.width() - 20.0, row.height()),
-                       f"+{len(subagents) - 9} altri subagenti", self._f(10), theme.TEXT3)
+                       f"+{len(subagents) - 9} " + t("altri subagenti"),
+                       self._f(10), theme.TEXT3)
 
     def _paint_map_chats(self, p: QPainter, rect: QRectF, mouse: QPointF,
                           origin: QPointF) -> None:
@@ -1827,23 +1839,23 @@ class Island(QWidget):
             self._row_hits.append((row.translated(origin), f"mapsel:{sid}"))
 
         draw_row(QRectF(rect.left(), rect.top(), rect.width(), 40.0),
-                 "Automatica", "segue l'ultima chat attiva",
+                 t("Automatica"), t("segue l'ultima chat attiva"),
                  not chosen, not chosen, "auto")
         y = rect.top() + 40.0
         for session in sessions[:9]:
-            project = session.get("project") or "sessione"
+            project = session.get("project") or t("sessione")
             source = MAP_SOURCE_LABELS.get(session.get("source"), "")
             relative = session.get("relative") or ""
             parts = [part for part in (source, project, relative) if part]
             subtitle = " \u00b7 ".join(parts)
             draw_row(QRectF(rect.left(), y, rect.width(), 40.0),
-                     session.get("title") or "Sessione", subtitle,
+                     session.get("title") or t("Sessione"), subtitle,
                      bool(session.get("active")), chosen == session.get("id"),
                      session.get("id") or "")
             y += 40.0
         if not sessions:
             self._text(p, QRectF(rect.left(), rect.top() + 46.0, rect.width(), 20.0),
-                       "Nessuna chat OpenCode", self._f(11), theme.TEXT3)
+                       t("Nessuna chat OpenCode"), self._f(11), theme.TEXT3)
 
     def _paint_opencode_rows(self, p: QPainter, rect: QRectF,
                              rows: list[tuple[str, float, bool]]) -> None:
@@ -1930,12 +1942,12 @@ class Island(QWidget):
             right_w = 76.0
             tw = row.width() - 32.0 - right_w
             self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
-                       item.get("name") or "Dispositivo", self._f(12, 500),
+                       item.get("name") or t("Dispositivo"), self._f(12, 500),
                        theme.TEXT if connected else theme.TEXT2, elide=True)
             self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
-                       item.get("category") or "Bluetooth", self._f(11),
+                       item.get("category") or t("Bluetooth"), self._f(11),
                        theme.TEXT3, elide=True)
-            status = "Connesso" if connected else "Non connesso"
+            status = t("Connesso") if connected else t("Non connesso")
             color = theme.alpha(theme.GREEN, 230) if connected else theme.TEXT3
             self._text(p, QRectF(row.right() - right_w, row.top() + 1.0, right_w, 16),
                        status, self._f(10, 500), color,
@@ -1944,7 +1956,7 @@ class Island(QWidget):
 
     def _paint_file_header(self, p: QPainter, rect: QRectF, count: int,
                            origin: QPointF, mouse: QPointF) -> None:
-        self._text(p, rect, "File", self._f(11, 500), theme.TEXT3)
+        self._text(p, rect, t("File"), self._f(11, 500), theme.TEXT3)
         plus_r = QRectF(rect.right() - 24.0, rect.top(), 24.0, 24.0)
         hover = plus_r.contains(mouse)
         icons.plus(p, plus_r.adjusted(5, 5, -5, -5),
@@ -1977,14 +1989,14 @@ class Island(QWidget):
             converting = self.hub.conversions.get(item["path"]) if exists else None
             tw = row.width() - 32.0 - (60.0 if can_convert else 32.0)
             self._text(p, QRectF(row.left() + 32.0, row.top() + 1.0, tw, 16),
-                       item.get("name") or "File", self._f(12, 500),
+                       item.get("name") or t("File"), self._f(12, 500),
                        theme.TEXT if exists else theme.TEXT3, elide=True)
             if not exists:
-                meta = "Non trovato"
+                meta = t("Non trovato")
             elif converting:
-                meta = f"Conversione in {converting.upper()}\u2026"
+                meta = f"{t('Conversione in')} {converting.upper()}\u2026"
             elif item.get("is_dir"):
-                meta = "Cartella"
+                meta = t("Cartella")
             else:
                 meta = f"{item.get('ext') or 'File'} \u00b7 {theme.format_bytes(item.get('size'))}"
             self._text(p, QRectF(row.left() + 32.0, row.top() + 17.0, tw, 14),
@@ -2023,10 +2035,10 @@ class Island(QWidget):
         icons.plus(p, QRectF(cx + 7.0, rect.top() + 43.0, 12.0, 12.0),
                    theme.ACCENT, 1.5)
         self._text(p, QRectF(rect.left(), rect.top() + 60.0, rect.width(), 20.0),
-                   "Rilascia per aggiungere", self._f(13, 500), theme.TEXT,
+                   t("Rilascia per aggiungere"), self._f(13, 500), theme.TEXT,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
         self._text(p, QRectF(rect.left(), rect.top() + 82.0, rect.width(), 16.0),
-                   "File e cartelle", self._f(11), theme.TEXT2,
+                   t("File e cartelle"), self._f(11), theme.TEXT2,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
     def _paint_empty(self, p: QPainter, rect: QRectF) -> None:
@@ -2034,10 +2046,10 @@ class Island(QWidget):
         p.setBrush(theme.alpha(theme.TEXT3, 170))
         p.drawEllipse(QPointF(rect.center().x(), rect.top() + 14.0), 3.0, 3.0)
         self._text(p, QRectF(rect.left(), rect.top() + 28.0, rect.width(), 18),
-                   "Nessuna attivit\u00e0 in corso", self._f(12), theme.TEXT2,
+                   t("Nessuna attivit\u00e0 in corso"), self._f(12), theme.TEXT2,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
         self._text(p, QRectF(rect.left(), rect.top() + 48.0, rect.width(), 16),
-                   "Trascina qui i file", self._f(11), theme.TEXT3,
+                   t("Trascina qui i file"), self._f(11), theme.TEXT3,
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
     # ------------------------------------------------------------- helpers
@@ -2330,7 +2342,7 @@ class Island(QWidget):
             | QPainter.RenderHint.SmoothPixmapTransform
         )
         p.setPen(QPen(theme.BORDER, 1.0))
-        p.setBrush(QColor(10, 10, 12, 242))
+        p.setBrush(theme.alpha(theme.BG_MID, 242))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 10.0, 10.0)
 
         icon = QRectF(10, 10, 24, 24)
@@ -2343,10 +2355,10 @@ class Island(QWidget):
             icons.file_icon(p, icon.adjusted(6, 6, -6, -6), theme.TEXT2, 1.3)
 
         tw = w - 44 - 10
-        self._text(p, QRectF(44, 6, tw, 16), item.get("name") or "File",
+        self._text(p, QRectF(44, 6, tw, 16), item.get("name") or t("File"),
                    self._f(12, 500), theme.TEXT, elide=True)
         if item.get("is_dir"):
-            meta = "Cartella"
+            meta = t("Cartella")
         else:
             meta = f"{item.get('ext') or 'File'} \u00b7 {theme.format_bytes(item.get('size'))}"
         self._text(p, QRectF(44, 22, tw, 14), meta, self._f(11), theme.TEXT3, elide=True)
@@ -2442,12 +2454,12 @@ class Island(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        toggle = menu.addAction("Mostra / Nascondi")
+        toggle = menu.addAction(t("Mostra / Nascondi"))
         toggle.triggered.connect(
             lambda: self.hide_by_user() if self.isVisible() else self.reveal()
         )
         menu.addSeparator()
-        quit_action = menu.addAction("Esci")
+        quit_action = menu.addAction(t("Esci"))
         quit_action.triggered.connect(QApplication.quit)
         menu.exec(event.globalPos())
 
@@ -2455,7 +2467,7 @@ class Island(QWidget):
         self._dialog_open = True
         try:
             paths, _filter = QFileDialog.getOpenFileNames(
-                None, "Aggiungi file", os.path.expanduser("~"), "Tutti i file (*)"
+                None, t("Aggiungi file"), os.path.expanduser("~"), t("Tutti i file (*)")
             )
         finally:
             self._dialog_open = False

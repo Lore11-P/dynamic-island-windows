@@ -9,3 +9,14 @@ reportlab>=4
 svglib>=1.5
 trimesh>=4
 rawpy>=0.24
+qrcode>=8.0
+pycaw>=20240210; sys_platform == "win32"
+winrt-runtime>=4.2; sys_platform == "win32"
+winrt-Windows.UI.Notifications>=4.0; sys_platform == "win32"
+winrt-Windows.UI.Notifications.Management>=4.0; sys_platform == "win32"
+winrt-Windows.Foundation>=4.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=4.0; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=4.0; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=4.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=4.0; sys_platform == "win32"
+winrt-Windows.Globalization>=4.0; sys_platform == "win32"

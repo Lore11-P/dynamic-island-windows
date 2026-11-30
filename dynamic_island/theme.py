@@ -24,6 +24,112 @@ ACCENT_STEAM = ACCENT
 ACCENT_AGENT = ACCENT
 ACCENT_NOTIFY = ACCENT
 
+THEMES: dict[str, dict[str, QColor]] = {
+    "notte": {
+        "BG_TOP": QColor(24, 24, 27),
+        "BG_MID": QColor(13, 13, 15),
+        "BG_BOTTOM": QColor(7, 7, 9),
+        "BORDER": QColor(255, 255, 255, 20),
+        "BORDER_SOFT": QColor(255, 255, 255, 12),
+        "HIGHLIGHT": QColor(255, 255, 255, 22),
+        "TEXT": QColor(237, 237, 237),
+        "TEXT2": QColor(161, 161, 166),
+        "TEXT3": QColor(122, 122, 128),
+        "TRACK": QColor(255, 255, 255, 18),
+        "ROW_HOVER": QColor(255, 255, 255, 10),
+        "ACCENT": QColor(224, 164, 88),
+        "GREEN": QColor(76, 195, 138),
+        "RED": QColor(229, 72, 77),
+        "ACCENT_MUSIC": QColor(224, 164, 88),
+        "ACCENT_DOWNLOAD": QColor(224, 164, 88),
+        "ACCENT_STEAM": QColor(224, 164, 88),
+        "ACCENT_AGENT": QColor(224, 164, 88),
+        "ACCENT_NOTIFY": QColor(224, 164, 88),
+    },
+    "chiaro": {
+        "BG_TOP": QColor(244, 243, 240),
+        "BG_MID": QColor(249, 248, 246),
+        "BG_BOTTOM": QColor(255, 255, 255),
+        "BORDER": QColor(27, 27, 31, 48),
+        "BORDER_SOFT": QColor(27, 27, 31, 24),
+        "HIGHLIGHT": QColor(255, 255, 255, 200),
+        "TEXT": QColor(27, 27, 31),
+        "TEXT2": QColor(85, 85, 94),
+        "TEXT3": QColor(107, 107, 115),
+        "TRACK": QColor(27, 27, 31, 30),
+        "ROW_HOVER": QColor(27, 27, 31, 18),
+        "ACCENT": QColor(154, 95, 20),
+        "GREEN": QColor(31, 138, 91),
+        "RED": QColor(199, 48, 52),
+        "ACCENT_MUSIC": QColor(154, 95, 20),
+        "ACCENT_DOWNLOAD": QColor(154, 95, 20),
+        "ACCENT_STEAM": QColor(154, 95, 20),
+        "ACCENT_AGENT": QColor(154, 95, 20),
+        "ACCENT_NOTIFY": QColor(154, 95, 20),
+    },
+    "vetro": {
+        "BG_TOP": QColor(24, 24, 27, 236),
+        "BG_MID": QColor(13, 13, 15, 238),
+        "BG_BOTTOM": QColor(7, 7, 9, 240),
+        "BORDER": QColor(255, 255, 255, 72),
+        "BORDER_SOFT": QColor(255, 255, 255, 34),
+        "HIGHLIGHT": QColor(255, 255, 255, 48),
+        "TEXT": QColor(245, 245, 247),
+        "TEXT2": QColor(185, 185, 191),
+        "TEXT3": QColor(152, 152, 160),
+        "TRACK": QColor(255, 255, 255, 24),
+        "ROW_HOVER": QColor(255, 255, 255, 14),
+        "ACCENT": QColor(224, 164, 88),
+        "GREEN": QColor(76, 195, 138),
+        "RED": QColor(229, 72, 77),
+        "ACCENT_MUSIC": QColor(224, 164, 88),
+        "ACCENT_DOWNLOAD": QColor(224, 164, 88),
+        "ACCENT_STEAM": QColor(224, 164, 88),
+        "ACCENT_AGENT": QColor(224, 164, 88),
+        "ACCENT_NOTIFY": QColor(224, 164, 88),
+    },
+}
+
+_ACTIVE = "notte"
+
+
+def apply(name: str | None = None) -> str:
+    """Switch the paint-time palette; unknown names fall back to notte."""
+    global _ACTIVE, BG_TOP, BG_MID, BG_BOTTOM, BORDER, BORDER_SOFT, HIGHLIGHT
+    global TEXT, TEXT2, TEXT3, TRACK, ROW_HOVER, ACCENT, GREEN, RED
+    global ACCENT_MUSIC, ACCENT_DOWNLOAD, ACCENT_STEAM, ACCENT_AGENT, ACCENT_NOTIFY
+
+    key = str(name or "").strip().lower()
+    if key not in THEMES:
+        key = "notte"
+    palette = THEMES[key]
+    BG_TOP = QColor(palette["BG_TOP"])
+    BG_MID = QColor(palette["BG_MID"])
+    BG_BOTTOM = QColor(palette["BG_BOTTOM"])
+    BORDER = QColor(palette["BORDER"])
+    BORDER_SOFT = QColor(palette["BORDER_SOFT"])
+    HIGHLIGHT = QColor(palette["HIGHLIGHT"])
+    TEXT = QColor(palette["TEXT"])
+    TEXT2 = QColor(palette["TEXT2"])
+    TEXT3 = QColor(palette["TEXT3"])
+    TRACK = QColor(palette["TRACK"])
+    ROW_HOVER = QColor(palette["ROW_HOVER"])
+    ACCENT = QColor(palette["ACCENT"])
+    GREEN = QColor(palette["GREEN"])
+    RED = QColor(palette["RED"])
+    ACCENT_MUSIC = QColor(palette["ACCENT_MUSIC"])
+    ACCENT_DOWNLOAD = QColor(palette["ACCENT_DOWNLOAD"])
+    ACCENT_STEAM = QColor(palette["ACCENT_STEAM"])
+    ACCENT_AGENT = QColor(palette["ACCENT_AGENT"])
+    ACCENT_NOTIFY = QColor(palette["ACCENT_NOTIFY"])
+    _ACTIVE = key
+    return key
+
+
+def active() -> str:
+    return _ACTIVE
+
+
 FAMILIES = [
     "Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe UI",
     "Inter", "Cantarell", "Noto Sans", "DejaVu Sans", "Arial",
