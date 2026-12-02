@@ -312,3 +312,53 @@ def moon(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None:
     inner.addEllipse(r.translated(r.width() * 0.32, -r.height() * 0.12))
     p.drawPath(outer.subtracted(inner))
     p.restore()
+
+
+def volume(p: QPainter, r: QRectF, color: QColor, width: float = 1.5,
+           muted: bool = False) -> None:
+    p.save()
+    x, y, w, h = r.left(), r.top(), r.width(), r.height()
+    path = QPainterPath()
+    path.moveTo(x + w * 0.12, y + h * 0.40)
+    path.lineTo(x + w * 0.30, y + h * 0.40)
+    path.lineTo(x + w * 0.52, y + h * 0.20)
+    path.lineTo(x + w * 0.52, y + h * 0.80)
+    path.lineTo(x + w * 0.30, y + h * 0.60)
+    path.lineTo(x + w * 0.12, y + h * 0.60)
+    path.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    p.drawPath(path)
+    if muted:
+        p.setPen(_pen(color, max(1.5, width)))
+        p.drawLine(QPointF(x + w * 0.18, y + h * 0.18),
+                   QPointF(x + w * 0.82, y + h * 0.82))
+    else:
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(color, width))
+        p.drawArc(QRectF(x + w * 0.44, y + h * 0.36, w * 0.20, h * 0.28),
+                  -50 * 16, 100 * 16)
+        p.drawArc(QRectF(x + w * 0.46, y + h * 0.24, w * 0.32, h * 0.52),
+                  -50 * 16, 100 * 16)
+    p.restore()
+
+
+def bell(p: QPainter, r: QRectF, color: QColor, width: float = 1.5) -> None:
+    p.save()
+    p.setPen(_pen(color, width))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    x, y, w, h = r.left(), r.top(), r.width(), r.height()
+    left, right = x + w * 0.24, x + w * 0.76
+    bottom = y + h * 0.74
+    path = QPainterPath()
+    path.moveTo(left, bottom)
+    path.quadTo(left + w * 0.02, y + h * 0.40, x + w * 0.50, y + h * 0.18)
+    path.quadTo(right - w * 0.02, y + h * 0.40, right, bottom)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawLine(QPointF(left - w * 0.06, bottom),
+               QPointF(right + w * 0.06, bottom))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    p.drawEllipse(QPointF(x + w * 0.50, y + h * 0.84), w * 0.07, h * 0.06)
+    p.restore()

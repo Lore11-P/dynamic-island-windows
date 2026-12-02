@@ -513,6 +513,10 @@ class Island(QWidget):
                 y += 44.0 + 4.0
                 rows.append(("sys_disk", y, 26.0, sysinfo))
                 y += 26.0
+            battery = self.hub.battery
+            if battery and self.cfg.get("show_battery", True):
+                rows.append(("sys_battery", y, 22.0, battery))
+                y += 22.0
             usage = self.hub.opencode_usage
             if usage:
                 oc_rows, oc_plan = self._opencode_rows(usage)
@@ -941,6 +945,10 @@ class Island(QWidget):
     def show_notification(self, payload: dict) -> None:
         if self._user_hidden or self._focus_mode:
             return
+        if (payload.get("kind") == "volume"
+                and (self._expanded or self._pinned or self._hover)):
+            # Never collapse a panel the user opened, pinned or is hovering.
+            return
         self._notification = dict(payload)
         self._notif_start = time.monotonic()
         self._notif_dur = max(1.6, float(self.cfg.get("notification_ms", 3000)) / 1000.0)
@@ -987,6 +995,11 @@ class Island(QWidget):
             icons.download(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
         elif kind == "bluetooth":
             icons.bluetooth(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
+        elif kind == "volume":
+            icons.volume(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5,
+                         muted=bool(n.get("muted")))
+        elif kind == "notification":
+            icons.bell(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
         elif kind == "error":
             icons.close(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
         else:
@@ -999,13 +1012,28 @@ class Island(QWidget):
         self._text(p, QRectF(text_x, rect.top() + 29, text_w, 15),
                    n.get("subtitle") or "", self._f(11), theme.TEXT2, elide=True)
 
+        progress = n.get("progress")
+        if isinstance(progress, (int, float)) and not isinstance(progress, bool):
+            value = max(0.0, min(1.0, float(progress)))
+            bar = QRectF(rect.left() + 16.0, rect.bottom() - 10.0,
+                         rect.width() - 32.0, 4.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.TRACK)
+            p.drawRoundedRect(bar, 2.0, 2.0)
+            p.setBrush(accent)
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                     max(2.0, bar.width() * value), 4.0), 2.0, 2.0)
+
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.TRACK)
-        bar = QRectF(rect.left() + 16.0, rect.bottom() - 5.0, rect.width() - 32.0, 2.0)
-        p.drawRoundedRect(bar, 1.0, 1.0)
-        left = max(0.0, 1.0 - elapsed / max(0.001, self._notif_dur))
-        p.setBrush(accent)
-        p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * left, 2.0), 1.0, 1.0)
+        if kind != "volume":
+            bar = QRectF(rect.left() + 16.0, rect.bottom() - 5.0,
+                         rect.width() - 32.0, 2.0)
+            p.drawRoundedRect(bar, 1.0, 1.0)
+            left = max(0.0, 1.0 - elapsed / max(0.001, self._notif_dur))
+            p.setBrush(accent)
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                     bar.width() * left, 2.0), 1.0, 1.0)
         p.restore()
 
     def _paint_focus(self, p: QPainter, rect: QRectF) -> None:
@@ -1100,6 +1128,8 @@ class Island(QWidget):
                 self._paint_proc_footer(p, block[1])
             elif kind == "sys_disk":
                 self._paint_sys_disk(p, block[1], block[2])
+            elif kind == "sys_battery":
+                self._paint_sys_battery(p, block[1], block[2])
             elif kind == "dl_header":
                 self._paint_header(p, block[1], t("Download"), block[2])
             elif kind == "dl_rows":
@@ -1208,6 +1238,35 @@ class Island(QWidget):
                                      max(2.0, bar.width() * min(100.0, pct) / 100.0), 3.0),
                               1.5, 1.5)
 
+    def _paint_sys_battery(self, p: QPainter, rect: QRectF, info: dict) -> None:
+        try:
+            pct = max(0.0, min(100.0, float(info.get("percent") or 0.0)))
+        except (TypeError, ValueError):
+            pct = 0.0
+        charging = bool(info.get("charging"))
+        color = theme.GREEN if charging else (theme.RED if pct <= 15.0 else theme.ACCENT)
+        body = QRectF(rect.left(), rect.center().y() - 5.0, 18.0, 10.0)
+        p.setPen(QPen(theme.TEXT3, 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(body, 2.0, 2.0)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.TEXT3)
+        p.drawRoundedRect(QRectF(body.right() + 1.5, body.center().y() - 2.0, 2.0, 4.0),
+                          0.8, 0.8)
+        inner = body.adjusted(2.0, 2.0, -2.0, -2.0)
+        if pct > 0:
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(inner.left(), inner.top(),
+                                     max(1.5, inner.width() * pct / 100.0), inner.height()),
+                              1.0, 1.0)
+        self._text(p, QRectF(body.right() + 8.0, rect.top(), 44.0, rect.height()),
+                   f"{pct:.0f}%", self._f(10, 500), theme.TEXT2)
+        if charging:
+            self._text(p, QRectF(rect.left() + 72.0, rect.top(),
+                                 max(10.0, rect.width() - 72.0), rect.height()),
+                       t("in carica"), self._f(10), theme.TEXT3,
+                       align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
     def _paint_media_expanded(self, p: QPainter, rect: QRectF, origin: QPointF) -> None:
         media = self.hub.media
         if not media:
@@ -1224,12 +1283,17 @@ class Island(QWidget):
                    media.get("title") or "", self._f(15, 600), theme.TEXT, elide=True)
         self._text(p, QRectF(tx, rect.top() + 24, tw, 16),
                    media.get("artist") or "", self._f(12), theme.TEXT2, elide=True)
-        album = (media.get("album") or "").strip()
-        artist = (media.get("artist") or "").strip()
-        if not album or album.lower() == artist.lower():
-            album = self._source_label(media)
-        self._text(p, QRectF(tx, rect.top() + 42, tw, 14), album, self._f(11),
-                   theme.TEXT3, elide=True)
+        line = self.hub.lyrics_line() if self.cfg.get("show_lyrics", True) else ""
+        if line:
+            self._text(p, QRectF(tx, rect.top() + 42, tw, 14), line, self._f(11),
+                       theme.TEXT2, elide=True)
+        else:
+            album = (media.get("album") or "").strip()
+            artist = (media.get("artist") or "").strip()
+            if not album or album.lower() == artist.lower():
+                album = self._source_label(media)
+            self._text(p, QRectF(tx, rect.top() + 42, tw, 14), album, self._f(11),
+                       theme.TEXT3, elide=True)
 
         accent = self._art_accent(media)
         progress = self._media_progress()
@@ -2510,6 +2574,8 @@ class Island(QWidget):
             menu.addAction(t("Appunti")).triggered.connect(self.open_clipboard)
         if self.cfg.get("show_timers", True):
             menu.addAction(t("Timer\u2026")).triggered.connect(self.open_timers)
+        if self.cfg.get("show_notifications", True):
+            menu.addAction(t("Notifiche\u2026")).triggered.connect(self.open_notifications)
         menu.addSeparator()
         quit_action = menu.addAction(t("Esci"))
         quit_action.triggered.connect(QApplication.quit)
@@ -2534,6 +2600,18 @@ class Island(QWidget):
         self._dialog_open = True
         try:
             TimersDialog(self.hub, self).exec()
+        finally:
+            self._dialog_open = False
+            self._inside_press = False
+            self._last_touch = time.monotonic()
+
+    def open_notifications(self) -> None:
+        from .notifications import NotificationsDialog
+
+        self._cancel_auto_hide()
+        self._dialog_open = True
+        try:
+            NotificationsDialog(self.hub, self).exec()
         finally:
             self._dialog_open = False
             self._inside_press = False

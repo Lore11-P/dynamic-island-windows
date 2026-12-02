@@ -278,6 +278,15 @@ def main() -> None:
     if hub.timers_provider is not None:
         act_timers = menu.addAction(t("Timer\u2026"))
         act_timers.triggered.connect(open_timers)
+
+    def open_notifications() -> None:
+        from .ui.notifications import NotificationsDialog
+
+        NotificationsDialog(hub).exec()
+
+    if cfg.get("show_notifications", True):
+        act_notifications = menu.addAction(t("Notifiche\u2026"))
+        act_notifications.triggered.connect(open_notifications)
     menu.addSeparator()
 
     act_toggle = menu.addAction(t("Mostra / Nascondi"))

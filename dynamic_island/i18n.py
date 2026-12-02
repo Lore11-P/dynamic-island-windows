@@ -113,6 +113,25 @@ EN: dict[str, str] = {
     "Vetro": "Glass",
     "Agenti esterni": "External agents",
     "Notifiche": "Notifications",
+    "Notifiche\u2026": "Notifications\u2026",
+    "Nessuna notifica": "No notifications",
+    "Apri app": "Open app",
+    "Rimuovi": "Remove",
+    "Nascondi": "Hide",
+    "Nascondi tutte": "Hide all",
+    "Le notifiche nascoste restano solo in questa vista; la cronologia di "
+    "Windows non viene modificata.":
+        "Hidden notifications stay in this view only; the Windows history is "
+        "not modified.",
+    "Impossibile aprire l'app per questa notifica.":
+        "The app for this notification cannot be opened.",
+    "Volume": "Volume",
+    "muto": "muted",
+    "in carica": "charging",
+    "Testi": "Lyrics",
+    "La cronologia delle notifiche viene letta localmente da Windows e non "
+    "lascia il PC.":
+        "Notification history is read locally from Windows and stays on this PC.",
     "Appunti": "Clipboard",
     "Testi brano": "Lyrics",
     "Batteria": "Battery",
@@ -134,10 +153,12 @@ EN: dict[str, str] = {
     "FPS registrazione": "Recording FPS",
     "prossimamente": "coming soon",
     "Disponibile in un prossimo aggiornamento": "Available in a future update",
-    "Tema e lingua si applicano subito; gli altri valori al riavvio. Le voci "
-    "disattivate arrivano con i prossimi aggiornamenti.":
-        "Theme and language apply immediately; other values at restart. "
-        "Disabled items are coming in a future update.",
+    "Tema e lingua si applicano subito; gli altri valori, comprese le voci "
+    "dei provider, al riavvio. Le voci disattivate arrivano con i prossimi "
+    "aggiornamenti.":
+        "Theme and language apply immediately; other values, including "
+        "provider toggles, at restart. Disabled items are coming in a future "
+        "update.",
     # updates
     "Aggiornamenti": "Updates",
     "Controlla aggiornamenti all'avvio": "Check for updates at startup",

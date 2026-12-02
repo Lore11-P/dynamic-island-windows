@@ -35,12 +35,10 @@ PANEL_ITEMS = (
     ("show_approvals", "Approvazioni"),
 )
 
-# Features that only arrive in B2-B5: visible but disabled until then.
+# Features that only arrive in B4-B5: visible but disabled until then.
 PENDING_KEYS = {
-    "show_notifications", "notification_rows",
-    "show_lyrics", "show_battery", "show_volume_hud", "show_quotas",
-    "show_calendar_events", "calendar_ics", "max_calendar_rows", "show_approvals",
-    "command_hotkey", "record_fps",
+    "show_quotas", "show_calendar_events", "calendar_ics",
+    "max_calendar_rows", "show_approvals", "command_hotkey", "record_fps",
 }
 
 AUTO_HIDE = (
@@ -149,9 +147,9 @@ class SettingsDialog(Dialog):
         body.addStretch(1)
 
         footer = QHBoxLayout()
-        note = QLabel(t("Tema e lingua si applicano subito; gli altri valori al "
-                        "riavvio. Le voci disattivate arrivano con i prossimi "
-                        "aggiornamenti."))
+        note = QLabel(t("Tema e lingua si applicano subito; gli altri valori, "
+                        "comprese le voci dei provider, al riavvio. Le voci "
+                        "disattivate arrivano con i prossimi aggiornamenti."))
         note.setProperty("muted", True)
         note.setWordWrap(True)
         footer.addWidget(note, 1)
@@ -235,10 +233,16 @@ class SettingsDialog(Dialog):
             default=config.DEFAULT_CONFIG["max_calendar_rows"]))
         form.addRow(_suffix(t("Righe calendario")), self.max_calendar_rows)
 
-        self.notification_rows = _pending(_spin(
+        self.notification_rows = _spin(
             5, 100, cfg.get("notification_rows", 30),
-            default=config.DEFAULT_CONFIG["notification_rows"]))
-        form.addRow(_suffix(t("Righe notifiche")), self.notification_rows)
+            default=config.DEFAULT_CONFIG["notification_rows"])
+        form.addRow(t("Righe notifiche"), self.notification_rows)
+        self.notifications_disclosure = QLabel(t(
+            "La cronologia delle notifiche viene letta localmente da Windows "
+            "e non lascia il PC."))
+        self.notifications_disclosure.setProperty("muted", True)
+        self.notifications_disclosure.setWordWrap(True)
+        form.addRow(self.notifications_disclosure)
 
         self.clipboard_max = _spin(
             5, 200, cfg.get("clipboard_max", 60),

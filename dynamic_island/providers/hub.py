@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import time
+from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from .. import config, theme
@@ -15,14 +17,34 @@ from .bluetooth import BluetoothProvider
 from .clipboard import ClipboardProvider
 from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
+from .lyrics import LyricsProvider
 from .media import MediaProvider
+from .notifications import NotificationsProvider
 from .opencode_usage import OpenCodeUsageProvider
+from .power import PowerProvider
 from .processes import ProcessesProvider
 from .steam import SteamProvider
 from .system import SystemProvider
 from .timers import TimersProvider
+from .volume import VolumeProvider
 from .weather import WeatherProvider
 from .workmap import WorkMapProvider
+
+
+def _epoch(value) -> float:
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _id_newer(current, previous) -> bool:
+    if previous is None:
+        return False
+    try:
+        return int(current) > int(previous)
+    except (TypeError, ValueError):
+        return str(current) > str(previous)
 
 
 class Hub(QObject):
@@ -53,6 +75,23 @@ class Hub(QObject):
         self.bluetooth_radio = "Unknown"
         self.clipboard: list[dict] = []
         self.timers: list[dict] = []
+        self.lyrics: dict | None = None
+        self.battery: dict | None = None
+        self.volume: dict | None = None
+        self.notifications: list[dict] = []
+        self.notifications_latest = None
+        self.notifications_hidden: set = set()
+        self._lyrics_track: tuple | None = None
+        self._lyrics_seq = 0
+        self._volume_sig: tuple | None = None
+        self._volume_hud_at = 0.0
+        self._volume_pending: tuple[int, bool] | None = None
+        self._volume_hud_timer = QTimer(self)
+        self._volume_hud_timer.setSingleShot(True)
+        self._volume_hud_timer.timeout.connect(self._flush_volume_hud)
+        self._notifications_primed = False
+        self._notifications_started = time.time()
+        self._notifications_seen: deque = deque(maxlen=500)
         self._bt_connected: set[str] = set()
         self._bt_primed = False
         self.converter = ConversionManager()
@@ -81,6 +120,10 @@ class Hub(QObject):
         self.workmap_provider: WorkMapProvider | None = None
         self.clipboard_provider: ClipboardProvider | None = None
         self.timers_provider: TimersProvider | None = None
+        self.lyrics_provider: LyricsProvider | None = None
+        self.power_provider: PowerProvider | None = None
+        self.volume_provider: VolumeProvider | None = None
+        self.notifications_provider: NotificationsProvider | None = None
 
         if demo:
             self._load_demo()
@@ -156,6 +199,26 @@ class Hub(QObject):
             self.timers_provider.finished.connect(self._on_timer_finished)
             self.timers = self.timers_provider.entries()
             self._providers.append(self.timers_provider)
+
+        if cfg.get("show_lyrics", True):
+            self.lyrics_provider = LyricsProvider(cfg)
+            self.lyrics_provider.updated.connect(self._on_lyrics)
+            self._providers.append(self.lyrics_provider)
+
+        if cfg.get("show_battery", True):
+            self.power_provider = PowerProvider(cfg)
+            self.power_provider.updated.connect(self._on_power)
+            self._providers.append(self.power_provider)
+
+        if cfg.get("show_volume_hud", True):
+            self.volume_provider = VolumeProvider(cfg)
+            self.volume_provider.updated.connect(self._on_volume)
+            self._providers.append(self.volume_provider)
+
+        if cfg.get("show_notifications", True):
+            self.notifications_provider = NotificationsProvider(cfg)
+            self.notifications_provider.updated.connect(self._on_notifications)
+            self._providers.append(self.notifications_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -366,6 +429,172 @@ class Hub(QObject):
         self.timers = [e for e in payload or [] if isinstance(e, dict)]
         self.changed.emit()
 
+    def _on_lyrics(self, payload) -> None:
+        if not isinstance(payload, dict):
+            return
+        track = self._lyrics_track or ("", "", 0)
+        try:
+            duration = int(round(float(payload.get("duration") or 0)))
+        except (TypeError, ValueError):
+            duration = 0
+        try:
+            track_duration = int(round(float(track[2] or 0)))
+        except (TypeError, ValueError):
+            track_duration = 0
+        title = str(payload.get("title") or "").strip()
+        artist = str(payload.get("artist") or "").strip()
+        if (title, artist, duration) != (track[0], track[1], track_duration):
+            return
+        try:
+            seq = int(payload.get("seq"))
+        except (TypeError, ValueError):
+            seq = None
+        if seq is not None:
+            if seq < self._lyrics_seq:
+                return
+            self._lyrics_seq = seq
+        self.lyrics = payload
+        self.changed.emit()
+
+    def _on_power(self, payload) -> None:
+        self.battery = payload if isinstance(payload, dict) else None
+        self.changed.emit()
+
+    def _on_volume(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else None
+        self.volume = data
+        if data is None:
+            self._volume_pending = None
+            self._volume_hud_timer.stop()
+            self.changed.emit()
+            return
+        try:
+            level = max(0, min(100, int(round(float(data.get("level") or 0)))))
+        except (TypeError, ValueError):
+            level = 0
+        muted = bool(data.get("muted"))
+        signature = (level, muted)
+        if self._volume_sig is None:
+            self._volume_sig = signature
+            self.changed.emit()
+            return
+        if signature == self._volume_sig:
+            self.changed.emit()
+            return
+        previous_muted = self._volume_sig[1]
+        self._volume_sig = signature
+        if muted != previous_muted:
+            self._volume_pending = None
+            self._volume_hud_timer.stop()
+            self._emit_volume_hud(level, muted)
+        else:
+            now = time.monotonic()
+            if now - self._volume_hud_at >= 0.5:
+                self._volume_pending = None
+                self._volume_hud_timer.stop()
+                self._emit_volume_hud(level, muted)
+            else:
+                self._volume_pending = (level, muted)
+                if not self._volume_hud_timer.isActive():
+                    delay = max(50, int((0.5 - (now - self._volume_hud_at)) * 1000))
+                    self._volume_hud_timer.start(delay)
+        self.changed.emit()
+
+    def _emit_volume_hud(self, level: int, muted: bool) -> None:
+        if not self.cfg.get("show_volume_hud", True):
+            return
+        self._volume_hud_at = time.monotonic()
+        subtitle = f"{level}% \u00b7 {t('muto')}" if muted else f"{level}%"
+        self.notify.emit({
+            "kind": "volume",
+            "title": t("Volume"),
+            "subtitle": subtitle,
+            "progress": level / 100.0,
+            "accent": theme.ACCENT,
+            "muted": muted,
+        })
+
+    def _flush_volume_hud(self) -> None:
+        pending = self._volume_pending
+        self._volume_pending = None
+        if pending is None:
+            return
+        self._emit_volume_hud(*pending)
+
+    def _on_notifications(self, payload) -> None:
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            return
+        try:
+            limit = max(1, int(self.cfg.get("notification_rows", 30)))
+        except (TypeError, ValueError):
+            limit = 30
+        items = [i for i in payload.get("items") or [] if isinstance(i, dict)][:limit]
+        latest = payload.get("latest_id")
+        if latest is None and items:
+            latest = items[0].get("id")
+        previous_latest = self.notifications_latest
+        self.notifications = items
+        if not self._notifications_primed:
+            if items:
+                self._notifications_primed = True
+                for item in items:
+                    self._remember_notification(item.get("id"))
+                self.notifications_latest = latest
+            self.changed.emit()
+            return
+
+        seen_before = set(self._notifications_seen)
+        for item in items:
+            self._remember_notification(item.get("id"))
+        unseen = [item for item in items if item.get("id") not in seen_before]
+        self.notifications_latest = latest
+        if unseen and self.cfg.get("show_notifications", True):
+            newest = max(unseen, key=lambda item: _epoch(item.get("at")))
+            if (_epoch(newest.get("at")) > self._notifications_started
+                    or _id_newer(newest.get("id"), previous_latest)):
+                title = " ".join(str(newest.get("title") or "").split())
+                body = " ".join(str(newest.get("body") or "").split())
+                text = " \u00b7 ".join(part for part in (title, body) if part)
+                app = str(newest.get("app") or "").strip() or "App"
+                self.notify.emit({
+                    "kind": "notification",
+                    "title": app,
+                    "subtitle": text[:120],
+                    "accent": theme.ACCENT_NOTIFY,
+                })
+        self.changed.emit()
+
+    def _remember_notification(self, notification_id) -> None:
+        if notification_id is not None and notification_id not in self._notifications_seen:
+            self._notifications_seen.append(notification_id)
+
+    def notifications_count(self) -> int:
+        return len(self.notifications)
+
+    def open_notification(self, item) -> bool:
+        if self.notifications_provider is None:
+            return False
+        return bool(self.notifications_provider.open_app(item))
+
+    def lyrics_line(self) -> str:
+        payload = self.lyrics
+        if not isinstance(payload, dict):
+            return ""
+        lines = payload.get("lines") or []
+        position = self.position_now()
+        current = ""
+        best = None
+        for entry in lines:
+            try:
+                at, text = entry
+                at = float(at)
+            except (TypeError, ValueError):
+                continue
+            if at <= position and (best is None or at >= best):
+                best = at
+                current = str(text)
+        return current
+
     def _on_timer_finished(self, info: dict) -> None:
         info = info if isinstance(info, dict) else {}
         kind = info.get("kind") or ""
@@ -422,6 +651,24 @@ class Hub(QObject):
     def _rebuild(self) -> None:
         active = (self._media_state or {}).get("active")
         self.media = active if isinstance(active, dict) and active.get("title") else None
+
+        track = None
+        if self.media:
+            try:
+                duration = int(round(float(self.media.get("durationSec") or 0.0)))
+            except (TypeError, ValueError):
+                duration = 0
+            track = (str(self.media.get("title") or "").strip(),
+                     str(self.media.get("artist") or "").strip(), duration)
+        if track != self._lyrics_track:
+            self._lyrics_track = track
+            self._lyrics_seq = 0
+            self.lyrics = None
+            if self.lyrics_provider is not None:
+                if track is None:
+                    self.lyrics_provider.set_track("", "", 0)
+                else:
+                    self.lyrics_provider.set_track(track[0], track[1], track[2])
 
         downloads: list[dict] = []
         if self.cfg.get("show_steam", True):
@@ -586,6 +833,33 @@ class Hub(QObject):
             "temp": 14.0, "desc": t("Parz. nuvoloso"), "icon": "cloud-sun",
             "city": "Roma", "at": 0.0,
         }
+        now = time.time()
+        self.battery = {
+            "percent": 72, "plugged": False, "charging": False,
+            "secsleft": None, "at": now,
+        }
+        self.volume = {"level": 42, "muted": False, "at": now}
+        self.lyrics = {
+            "title": "Midnight City", "artist": "M83", "have_lyrics": True,
+            "lines": [
+                (0.0, "La citt\u00e0 si accende"),
+                (42.0, "Mezzanotte sui vetri"),
+                (96.0, "Il vento tra i palazzi"),
+            ],
+        }
+        self._lyrics_track = ("Midnight City", "M83", 244)
+        self.notifications = [
+            {
+                "id": 2, "app": "Teams", "title": "Riunione alle 16:00",
+                "body": "Sala 3 \u00b7 progetto Dynamic Island",
+                "at": now - 60, "aumid": "",
+            },
+            {
+                "id": 1, "app": "Store", "title": "Aggiornamenti disponibili",
+                "body": "3 app da aggiornare", "at": now - 900, "aumid": "",
+            },
+        ]
+        self.notifications_latest = 2
 
     def demo_tick(self, dt: float) -> None:
         if not self.demo or not self.media:

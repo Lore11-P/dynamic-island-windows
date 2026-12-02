@@ -171,20 +171,23 @@ def main() -> int:
         dialog.close()
         print("unknown values ok")
 
-        # Pending controls are disabled; clipboard and timers are live since B2.
+        # B3 features are live; B4-B5 controls stay pending.
         i18n.set_language("it")
         pending_cfg = dict(config.DEFAULT_CONFIG)
         pending_cfg["autostart"] = False
         dialog = settings.SettingsDialog(pending_cfg)
-        for key in ("show_notifications",
-                    "show_lyrics", "show_battery", "show_volume_hud",
-                    "show_quotas", "show_calendar_events", "show_approvals"):
+        for key in ("show_quotas", "show_calendar_events", "show_approvals"):
             assert not dialog.panel_checks[key].isEnabled(), key
             assert i18n.t("prossimamente") in dialog.panel_checks[key].text(), key
-        for widget in (dialog.notification_rows, dialog.max_calendar_rows,
+        for key in ("show_notifications", "show_lyrics",
+                    "show_battery", "show_volume_hud"):
+            assert dialog.panel_checks[key].isEnabled(), key
+            assert i18n.t("prossimamente") not in dialog.panel_checks[key].text(), key
+        for widget in (dialog.max_calendar_rows,
                        dialog.calendar_ics_edit,
                        dialog.command_hotkey_edit, dialog.record_fps_combo):
             assert not widget.isEnabled()
+        assert dialog.notification_rows.isEnabled()
         assert dialog.panel_checks["show_weather"].isEnabled()
         assert dialog.panel_checks["show_clipboard"].isEnabled()
         assert dialog.panel_checks["show_timers"].isEnabled()
@@ -220,8 +223,7 @@ def main() -> int:
         dialog = settings.SettingsDialog(en_cfg)
         assert dialog.windowTitle() == "Settings"
         assert dialog.panel_checks["show_weather"].text() == "Weather"
-        assert dialog.panel_checks["show_notifications"].text() == \
-            "Notifications (coming soon)"
+        assert dialog.panel_checks["show_notifications"].text() == "Notifications"
         assert dialog.theme_combo.itemText(
             dialog.theme_combo.findData("chiaro")) == "Light"
         dialog.close()
