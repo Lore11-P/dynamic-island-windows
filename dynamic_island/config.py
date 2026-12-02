@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 from . import platform
@@ -11,6 +12,12 @@ APP_ID = "DynamicIsland"
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
+
+
+def resource_path(*parts) -> Path:
+    """Repo path in a source run, bundle path in a PyInstaller build."""
+    return Path(getattr(sys, "_MEIPASS", ROOT)).joinpath(*parts)
+
 
 DATA_DIR = platform.config_dir()
 CONFIG_PATH = DATA_DIR / "config.json"
@@ -39,7 +46,7 @@ DEFAULT_CONFIG = {
     "language": "it",
     "show_notifications": True,
     "notification_rows": 30,
-    "show_clipboard": True,
+    "show_clipboard": False,
     "clipboard_poll_ms": 800,
     "clipboard_max": 60,
     "show_timers": True,

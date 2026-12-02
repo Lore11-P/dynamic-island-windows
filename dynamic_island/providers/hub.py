@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
 
 from .. import config, theme
 from ..convert import ConversionManager
@@ -11,6 +12,7 @@ from ..i18n import t
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
 from .bluetooth import BluetoothProvider
+from .clipboard import ClipboardProvider
 from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
 from .media import MediaProvider
@@ -18,6 +20,7 @@ from .opencode_usage import OpenCodeUsageProvider
 from .processes import ProcessesProvider
 from .steam import SteamProvider
 from .system import SystemProvider
+from .timers import TimersProvider
 from .weather import WeatherProvider
 from .workmap import WorkMapProvider
 
@@ -48,6 +51,8 @@ class Hub(QObject):
         self.shelf.changed.connect(self._on_shelf)
         self.bluetooth: list[dict] = []
         self.bluetooth_radio = "Unknown"
+        self.clipboard: list[dict] = []
+        self.timers: list[dict] = []
         self._bt_connected: set[str] = set()
         self._bt_primed = False
         self.converter = ConversionManager()
@@ -74,6 +79,8 @@ class Hub(QObject):
         self.processes_provider: ProcessesProvider | None = None
         self.weather_provider: WeatherProvider | None = None
         self.workmap_provider: WorkMapProvider | None = None
+        self.clipboard_provider: ClipboardProvider | None = None
+        self.timers_provider: TimersProvider | None = None
 
         if demo:
             self._load_demo()
@@ -136,6 +143,19 @@ class Hub(QObject):
             self.weather_provider = WeatherProvider(cfg)
             self.weather_provider.updated.connect(self._on_weather)
             self._providers.append(self.weather_provider)
+
+        if cfg.get("show_clipboard", False):
+            self.clipboard_provider = ClipboardProvider(cfg)
+            self.clipboard_provider.updated.connect(self._on_clipboard)
+            self.clipboard = self.clipboard_provider.items()
+            self._providers.append(self.clipboard_provider)
+
+        if cfg.get("show_timers", True):
+            self.timers_provider = TimersProvider(cfg)
+            self.timers_provider.updated.connect(self._on_timers)
+            self.timers_provider.finished.connect(self._on_timer_finished)
+            self.timers = self.timers_provider.entries()
+            self._providers.append(self.timers_provider)
 
     def set_logger(self, fn) -> None:
         self._log = fn
@@ -274,6 +294,10 @@ class Hub(QObject):
         self.weather = data
         self.changed.emit()
 
+    def _on_clipboard(self, payload) -> None:
+        self.clipboard = [e for e in payload or [] if isinstance(e, dict)]
+        self.changed.emit()
+
     def _on_shelf(self) -> None:
         self.files = self.shelf.items()
         self.changed.emit()
@@ -320,6 +344,69 @@ class Hub(QObject):
 
     def clear_files(self) -> None:
         self.shelf.clear()
+
+    def copy_clipboard(self, entry_id: str) -> bool:
+        if self.clipboard_provider is None:
+            return False
+        return self.clipboard_provider.copy(entry_id)
+
+    def toggle_clipboard_pin(self, entry_id: str) -> None:
+        if self.clipboard_provider is not None:
+            self.clipboard_provider.toggle_pin(entry_id)
+
+    def remove_clipboard(self, entry_id: str) -> None:
+        if self.clipboard_provider is not None:
+            self.clipboard_provider.remove(entry_id)
+
+    def clear_clipboard(self, keep_pinned: bool = False) -> None:
+        if self.clipboard_provider is not None:
+            self.clipboard_provider.clear(keep_pinned)
+
+    def _on_timers(self, payload) -> None:
+        self.timers = [e for e in payload or [] if isinstance(e, dict)]
+        self.changed.emit()
+
+    def _on_timer_finished(self, info: dict) -> None:
+        info = info if isinstance(info, dict) else {}
+        kind = info.get("kind") or ""
+        phase = info.get("phase") or ""
+        label = str(info.get("label") or "")
+        if kind == "pomodoro" and phase == "break":
+            title, accent = t("Pausa terminata"), theme.ACCENT
+        elif kind == "pomodoro":
+            title, accent = t("Pomodoro completato"), theme.GREEN
+        else:
+            title, accent = t("Timer completato"), theme.GREEN
+        self.notify.emit({
+            "kind": "complete",
+            "title": title,
+            "subtitle": label or t("Timer"),
+            "accent": accent,
+        })
+        try:
+            QApplication.beep()
+        except Exception:
+            pass
+
+    def start_countdown(self, seconds, label: str = ""):
+        if self.timers_provider is None:
+            return None
+        return self.timers_provider.start_countdown(seconds, label)
+
+    def start_pomodoro(self, work_min=25, break_min=5, label: str = "Pomodoro"):
+        if self.timers_provider is None:
+            return None
+        return self.timers_provider.start_pomodoro(work_min, break_min, label)
+
+    def toggle_pause(self, entry_id: str) -> bool:
+        if self.timers_provider is None:
+            return False
+        return self.timers_provider.toggle_pause(entry_id)
+
+    def cancel_timer(self, entry_id: str) -> bool:
+        if self.timers_provider is None:
+            return False
+        return self.timers_provider.cancel(entry_id)
 
     def _on_completed(self, info: dict) -> None:
         kind = info.get("kind", "download")

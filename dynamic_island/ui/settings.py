@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QFormLayo
 
 from .. import autostart, config
 from ..i18n import set_language, t
+from ..version import __version__
 from .dialogs import Dialog
 
 PANEL_ITEMS = (
@@ -36,8 +37,8 @@ PANEL_ITEMS = (
 
 # Features that only arrive in B2-B5: visible but disabled until then.
 PENDING_KEYS = {
-    "show_notifications", "notification_rows", "show_clipboard", "clipboard_max",
-    "show_timers", "show_lyrics", "show_battery", "show_volume_hud", "show_quotas",
+    "show_notifications", "notification_rows",
+    "show_lyrics", "show_battery", "show_volume_hud", "show_quotas",
     "show_calendar_events", "calendar_ics", "max_calendar_rows", "show_approvals",
     "command_hotkey", "record_fps",
 }
@@ -144,6 +145,7 @@ class SettingsDialog(Dialog):
         body.addWidget(self._behaviour(cfg))
         body.addWidget(self._content(cfg))
         body.addWidget(self._startup())
+        body.addWidget(self._updates(cfg))
         body.addStretch(1)
 
         footer = QHBoxLayout()
@@ -238,10 +240,16 @@ class SettingsDialog(Dialog):
             default=config.DEFAULT_CONFIG["notification_rows"]))
         form.addRow(_suffix(t("Righe notifiche")), self.notification_rows)
 
-        self.clipboard_max = _pending(_spin(
+        self.clipboard_max = _spin(
             5, 200, cfg.get("clipboard_max", 60),
-            default=config.DEFAULT_CONFIG["clipboard_max"]))
-        form.addRow(_suffix(t("Elementi appunti")), self.clipboard_max)
+            default=config.DEFAULT_CONFIG["clipboard_max"])
+        form.addRow(t("Elementi appunti"), self.clipboard_max)
+        self.clipboard_disclosure = QLabel(t(
+            "La cronologia resta su questo PC e non è cifrata; i gestori di "
+            "password sono esclusi."))
+        self.clipboard_disclosure.setProperty("muted", True)
+        self.clipboard_disclosure.setWordWrap(True)
+        form.addRow(self.clipboard_disclosure)
         return box
 
     def _content(self, cfg: dict) -> QGroupBox:
@@ -282,6 +290,28 @@ class SettingsDialog(Dialog):
         layout.addWidget(self.autostart_check)
         return box
 
+    def _updates(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Aggiornamenti"))
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(12, 18, 12, 12)
+        self.auto_update_check = QCheckBox(t("Controlla aggiornamenti all'avvio"))
+        self.auto_update_check.setChecked(bool(cfg.get("auto_update_check", True)))
+        layout.addWidget(self.auto_update_check)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 8, 0, 0)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(8)
+        self.update_check_hours = _spin(
+            1, 168, cfg.get("update_check_hours", 12), " h",
+            config.DEFAULT_CONFIG["update_check_hours"])
+        form.addRow(t("Intervallo controllo"), self.update_check_hours)
+        version_label = QLabel(f"Dynamic Island v{__version__}")
+        version_label.setProperty("muted", True)
+        form.addRow(t("Versione"), version_label)
+        layout.addLayout(form)
+        return box
+
     def save(self) -> None:
         if self._saved:
             return
@@ -298,6 +328,9 @@ class SettingsDialog(Dialog):
 
         cfg["auto_hide_ms"] = _int(self.auto_hide_combo.currentData(),
                                    config.DEFAULT_CONFIG["auto_hide_ms"])
+        cfg["auto_update_check"] = bool(self.auto_update_check.isChecked())
+        cfg["update_check_hours"] = _int(self.update_check_hours.value(),
+                                         config.DEFAULT_CONFIG["update_check_hours"])
         for key, box in (
             ("top_offset", self.top_offset),
             ("hover_expand_ms", self.hover_expand_ms),

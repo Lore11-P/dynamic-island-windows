@@ -20,6 +20,14 @@ def config_dir() -> Path:
     return base / "dynamic-island"
 
 
+def local_data_dir() -> Path:
+    """Private-ish app data (clipboard history) outside roaming profiles."""
+    if IS_WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "DynamicIsland"
+    base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    return base / "dynamic-island"
+
+
 def downloads_dir() -> Path:
     if IS_WINDOWS:
         return Path.home() / "Downloads"

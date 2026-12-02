@@ -21,6 +21,7 @@ from ..i18n import (DAYS_IT, MONTHS_IT, WEEK_IT, day_name, month_name, t,
                     week_letters)
 from ..spring import Ease, Spring
 from .art import ArtCache
+from .timers import timer_text
 from .wheel import ConvertWheel
 
 WINDOW_W = 1400
@@ -388,6 +389,23 @@ class Island(QWidget):
             items.append({"kind": "files", "accent": theme.ACCENT, "progress": None})
         return items[:6]
 
+    def _nearest_timer(self) -> dict | None:
+        timers = [e for e in (getattr(self.hub, "timers", None) or [])
+                  if isinstance(e, dict)]
+        if not timers:
+            return None
+
+        def left(entry: dict) -> float:
+            try:
+                return float(entry.get("remaining_s") or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        timed = [e for e in timers if e.get("kind") in ("countdown", "pomodoro")]
+        if timed:
+            return min(timed, key=left)
+        return timers[0]
+
     def _radius(self) -> float:
         return max(2.0, min(self.sr.value, self.sh.value / 2.0, self.sw.value / 2.0))
 
@@ -440,8 +458,14 @@ class Island(QWidget):
                 y += 34.0 + 4.0
             rows.append(("uptime", y, 16.0, None))
             y += 16.0
-            rows.append(("map_link", y, 22.0, None))
-            y += 22.0 + 4.0
+            links = ["map:open"]
+            if self.cfg.get("show_clipboard", False):
+                links.append("clipboard:open")
+            if self.cfg.get("show_timers", True):
+                links.append("timers:open")
+            if links:
+                rows.append(("links", y, 22.0, links))
+                y += 22.0 + 4.0
             files = self.hub.files
             if files:
                 y += 14.0
@@ -1062,8 +1086,8 @@ class Island(QWidget):
                 self._paint_calendar(p, block[1])
             elif kind == "uptime":
                 self._paint_uptime(p, block[1])
-            elif kind == "map_link":
-                self._paint_map_link(p, block[1], origin, mouse)
+            elif kind == "links":
+                self._paint_links(p, block[1], block[2], origin, mouse)
             elif kind == "weather":
                 self._paint_weather(p, block[1])
             elif kind == "proc_header":
@@ -1379,20 +1403,38 @@ class Island(QWidget):
                 self._row_hits.append((row.translated(origin), f"dir:{path}"))
 
     # ------------------------------------------------------------- work map
-    def _paint_map_link(self, p: QPainter, rect: QRectF, origin: QPointF,
-                        mouse: QPointF) -> None:
+    def _paint_links(self, p: QPainter, rect: QRectF, actions: list[str],
+                     origin: QPointF, mouse: QPointF) -> None:
+        actions = [a for a in actions or [] if a]
+        if not actions:
+            return
+        width = rect.width() / len(actions)
+        for index, action in enumerate(actions):
+            zone = QRectF(rect.left() + index * width, rect.top(),
+                          width - 6.0, rect.height())
+            if action == "map:open":
+                label = t("Mappa del lavoro")
+            elif action == "clipboard:open":
+                label = t("Appunti")
+            else:
+                entry = self._nearest_timer()
+                label = timer_text(entry) if entry else t("Timer")
+            self._paint_link(p, zone, origin, mouse, label, action)
+
+    def _paint_link(self, p: QPainter, rect: QRectF, origin: QPointF,
+                    mouse: QPointF, label: str, action: str) -> None:
         if rect.contains(mouse):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.ROW_HOVER)
             p.drawRoundedRect(rect.adjusted(-8, 0, 8, 0), 7.0, 7.0)
         self._text(p, QRectF(rect.left(), rect.top(), rect.width() - 18.0, rect.height()),
-                   t("Mappa del lavoro"), self._f(11.5, 500), theme.TEXT2)
+                   label, self._f(11.5, 500), theme.TEXT2, elide=True)
         cx = rect.right() - 7.0
         cy = rect.center().y()
         p.setPen(QPen(theme.TEXT3, 1.5))
         p.drawLine(QPointF(cx - 2.0, cy - 4.0), QPointF(cx + 2.0, cy))
         p.drawLine(QPointF(cx + 2.0, cy), QPointF(cx - 2.0, cy + 4.0))
-        self._row_hits.append((rect.translated(origin), "map:open"))
+        self._row_hits.append((rect.translated(origin), action))
 
     def _paint_weather(self, p: QPainter, rect: QRectF) -> None:
         weather = self.hub.weather
@@ -2396,6 +2438,12 @@ class Island(QWidget):
             self._leave_timer.stop()
             self.update()
             return
+        if action == "clipboard:open":
+            self.open_clipboard()
+            return
+        if action == "timers:open":
+            self.open_timers()
+            return
         if action == "map:close":
             self._map_view = False
             self.update()
@@ -2458,10 +2506,38 @@ class Island(QWidget):
         toggle.triggered.connect(
             lambda: self.hide_by_user() if self.isVisible() else self.reveal()
         )
+        if self.cfg.get("show_clipboard", False):
+            menu.addAction(t("Appunti")).triggered.connect(self.open_clipboard)
+        if self.cfg.get("show_timers", True):
+            menu.addAction(t("Timer\u2026")).triggered.connect(self.open_timers)
         menu.addSeparator()
         quit_action = menu.addAction(t("Esci"))
         quit_action.triggered.connect(QApplication.quit)
         menu.exec(event.globalPos())
+
+    def open_clipboard(self) -> None:
+        from .clipboard import ClipboardDialog
+
+        self._cancel_auto_hide()
+        self._dialog_open = True
+        try:
+            ClipboardDialog(self.hub, self).exec()
+        finally:
+            self._dialog_open = False
+            self._inside_press = False
+            self._last_touch = time.monotonic()
+
+    def open_timers(self) -> None:
+        from .timers import TimersDialog
+
+        self._cancel_auto_hide()
+        self._dialog_open = True
+        try:
+            TimersDialog(self.hub, self).exec()
+        finally:
+            self._dialog_open = False
+            self._inside_press = False
+            self._last_touch = time.monotonic()
 
     def add_files_dialog(self) -> None:
         self._dialog_open = True

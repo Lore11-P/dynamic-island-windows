@@ -5,6 +5,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -12,16 +13,18 @@ from PySide6.QtCore import QLockFile, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (QActionGroup, QColor, QCursor, QGuiApplication, QIcon,
                            QLinearGradient, QPainter, QPen, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import autostart, config, i18n, platform, theme
+from . import autostart, config, i18n, platform, theme, updater
 from .bridge import DownloadBridge
 from .i18n import t
 from .providers.hub import Hub
 from .ui.island import Island
+from .version import __version__
 
 SERVER_NAME = "DynamicIsland"
-EXTENSION_DIR = Path(__file__).resolve().parent.parent / "extension"
+VERSION_TEXT = f"{config.APP_NAME} v{__version__}"
+EXTENSION_DIR = config.resource_path("extension")
 QUNS_BUSY = 2
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 QUNS_PRESENTATION_MODE = 4
@@ -257,6 +260,24 @@ def main() -> None:
 
     act_settings = menu.addAction(t("Impostazioni\u2026"))
     act_settings.triggered.connect(open_settings)
+
+    def open_clipboard() -> None:
+        from .ui.clipboard import ClipboardDialog
+
+        ClipboardDialog(hub).exec()
+
+    if hub.clipboard_provider is not None:
+        act_clipboard = menu.addAction(t("Appunti\u2026"))
+        act_clipboard.triggered.connect(open_clipboard)
+
+    def open_timers() -> None:
+        from .ui.timers import TimersDialog
+
+        TimersDialog(hub).exec()
+
+    if hub.timers_provider is not None:
+        act_timers = menu.addAction(t("Timer\u2026"))
+        act_timers.triggered.connect(open_timers)
     menu.addSeparator()
 
     act_toggle = menu.addAction(t("Mostra / Nascondi"))
@@ -394,7 +415,7 @@ def main() -> None:
                 t("Su Linux la temperatura viene letta automaticamente da /sys."),
             )
             return
-        script = Path(__file__).resolve().parent.parent / "scripts" / "setup_cpu_temp.ps1"
+        script = config.resource_path("scripts", "setup_cpu_temp.ps1")
         if not script.exists():
             tray.showMessage(t("Temperatura CPU"), t("Script di configurazione non trovato."))
             return
@@ -414,6 +435,181 @@ def main() -> None:
     act_cpu.triggered.connect(enable_cpu_temp)
 
     menu.addSeparator()
+    update_state = {"info": None, "checking": False, "notified": False}
+
+    def choose_dialog(title: str, text: str, buttons: list) -> str:
+        from .ui.dialogs import style_dialog
+
+        box = QMessageBox(island)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(title)
+        box.setText(text)
+        made = [(label, box.addButton(label, role)) for label, role in buttons]
+        box.setDefaultButton(made[0][1])
+        style_dialog(box)
+        box.exec()
+        clicked = box.clickedButton()
+        return next((label for label, button in made if button is clicked), "")
+
+    def _installable(info: dict) -> bool:
+        try:
+            size = int(info.get("asset_size") or info.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        return bool(info.get("asset_url") and info.get("asset_digest") and size > 0)
+
+    def show_update_available(info: dict) -> None:
+        installable = _installable(info)
+        text = (t("La versione {version} \u00e8 disponibile. Versione installata: {current}.")
+                .format(version=f"v{info.get('version')}", current=VERSION_TEXT))
+        text += " " + t("Installer non firmato: Windows pu\u00f2 mostrare un avviso.")
+        buttons = [(t("Apri pagina"), QMessageBox.ButtonRole.ActionRole)]
+        if installable:
+            buttons.append((t("Scarica e installa"),
+                            QMessageBox.ButtonRole.AcceptRole))
+        buttons.append((t("Annulla"), QMessageBox.ButtonRole.RejectRole))
+        choice = choose_dialog(t("Aggiornamenti"), text, buttons)
+        if choice == t("Scarica e installa") and installable:
+            install_update()
+        elif choice == t("Apri pagina"):
+            platform.open_url(str(info.get("url") or updater.RELEASES_URL))
+
+    def show_update_latest() -> None:
+        choose_dialog(
+            t("Aggiornamenti"),
+            t("Hai gi\u00e0 l'ultima versione ({current}).").format(current=VERSION_TEXT),
+            [("OK", QMessageBox.ButtonRole.AcceptRole)],
+        )
+
+    def show_update_failed(info: dict) -> None:
+        code = str(info.get("code") or info.get("error") or "")
+        if code == "not_found":
+            choose_dialog(
+                t("Aggiornamenti"),
+                t("Nessuna release pubblicata finora."),
+                [(t("Chiudi"), QMessageBox.ButtonRole.RejectRole)],
+            )
+            return
+        if code == "rate_limited":
+            choose_dialog(
+                t("Aggiornamenti"),
+                t("Troppe richieste, riprova pi\u00f9 tardi."),
+                [(t("Chiudi"), QMessageBox.ButtonRole.RejectRole)],
+            )
+            return
+        if code == "offline":
+            choose_dialog(
+                t("Aggiornamenti"),
+                t("Controlla la connessione."),
+                [(t("Chiudi"), QMessageBox.ButtonRole.RejectRole)],
+            )
+            return
+        choice = choose_dialog(
+            t("Aggiornamenti"),
+            t("Impossibile controllare gli aggiornamenti. Controlla la connessione "
+              "o apri la pagina delle release."),
+            [
+                (t("Apri pagina release"), QMessageBox.ButtonRole.ActionRole),
+                (t("Chiudi"), QMessageBox.ButtonRole.RejectRole),
+            ],
+        )
+        if choice == t("Apri pagina release"):
+            platform.open_url(str(info.get("url") or updater.RELEASES_URL))
+
+    def set_update_info(info: dict) -> None:
+        update_state["info"] = info
+        version = str(info.get("version") or "")
+        if _installable(info):
+            act_update.setText(t("Aggiorna a {version}\u2026").format(
+                version=f"v{version}" if version else ""))
+        else:
+            act_update.setText(t("Apri pagina release"))
+        act_update.setVisible(True)
+        act_update.setEnabled(True)
+
+    def clear_update_info() -> None:
+        update_state["info"] = None
+        act_update.setVisible(False)
+        act_update.setEnabled(False)
+
+    def install_update() -> None:
+        info = update_state.get("info") or {}
+        if not _installable(info):
+            platform.open_url(str(info.get("url") or updater.RELEASES_URL))
+            return
+        act_update.setEnabled(False)
+        tray.showMessage(
+            t("Aggiornamenti"),
+            t("Download in corso\u2026 Installer non firmato: Windows pu\u00f2 "
+              "mostrare un avviso."),
+        )
+        dest = Path(tempfile.gettempdir())
+
+        def done(path) -> None:
+            act_update.setEnabled(True)
+            if path is None:
+                tray.showMessage(
+                    t("Aggiornamenti"),
+                    t("Download non riuscito. Apro la pagina delle release."),
+                )
+                platform.open_url(str(info.get("url") or updater.RELEASES_URL))
+                return
+            if platform.IS_WINDOWS:
+                try:
+                    os.startfile(str(path))
+                except Exception:
+                    platform.open_path(path)
+            else:
+                platform.open_path(path)
+            tray.showMessage(
+                t("Aggiornamenti"),
+                t("Installer avviato. Segui le istruzioni per completare "
+                  "l'aggiornamento. Installer non firmato: Windows pu\u00f2 "
+                  "mostrare un avviso."),
+            )
+
+        updater.download_async(info, dest, done)
+
+    def check_updates(manual: bool = True) -> None:
+        if update_state["checking"]:
+            return
+        update_state["checking"] = True
+        act_check_updates.setEnabled(False)
+
+        def done(result) -> None:
+            result = result or {}
+            update_state["checking"] = False
+            act_check_updates.setEnabled(True)
+            if result.get("available"):
+                set_update_info(result)
+            else:
+                clear_update_info()
+            if not manual:
+                if result.get("available") and not update_state["notified"]:
+                    update_state["notified"] = True
+                    tray.showMessage(
+                        t("Aggiornamento disponibile"),
+                        t("Dynamic Island v{version} \u00e8 disponibile dal menu "
+                          "della tray.").format(version=result.get("version")),
+                    )
+                return
+            if result.get("error"):
+                show_update_failed(result)
+            elif result.get("available"):
+                show_update_available(result)
+            else:
+                show_update_latest()
+
+        updater.check_async(done, use_backoff=not manual)
+
+    act_check_updates = menu.addAction(t("Controlla aggiornamenti\u2026"))
+    act_check_updates.triggered.connect(lambda: check_updates(True))
+    act_update = menu.addAction(t("Aggiorna a {version}\u2026").format(version=""))
+    act_update.setVisible(False)
+    act_update.setEnabled(False)
+    act_update.triggered.connect(install_update)
+
+    menu.addSeparator()
     act_quit = menu.addAction(t("Esci"))
     act_quit.triggered.connect(app.quit)
 
@@ -421,6 +617,17 @@ def main() -> None:
     tray.activated.connect(lambda reason: toggle_island()
                            if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()
+
+    if not demo and bool(cfg.get("auto_update_check", True)):
+        QTimer.singleShot(8000, lambda: check_updates(False))
+        try:
+            hours = int(cfg.get("update_check_hours", 12))
+        except (TypeError, ValueError):
+            hours = 12
+        update_timer = QTimer(app)
+        update_timer.setInterval(max(1, min(168, hours)) * 3600 * 1000)
+        update_timer.timeout.connect(lambda: check_updates(False))
+        update_timer.start()
 
     def watch_fullscreen() -> None:
         if not cfg.get("hide_fullscreen", True):

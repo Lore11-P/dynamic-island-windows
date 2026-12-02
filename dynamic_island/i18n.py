@@ -138,6 +138,89 @@ EN: dict[str, str] = {
     "disattivate arrivano con i prossimi aggiornamenti.":
         "Theme and language apply immediately; other values at restart. "
         "Disabled items are coming in a future update.",
+    # updates
+    "Aggiornamenti": "Updates",
+    "Controlla aggiornamenti all'avvio": "Check for updates at startup",
+    "Intervallo controllo": "Check interval",
+    "Versione": "Version",
+    "Controlla aggiornamenti\u2026": "Check for updates\u2026",
+    "Aggiorna a {version}\u2026": "Update to {version}\u2026",
+    "Aggiornamento disponibile": "Update available",
+    "Dynamic Island v{version} \u00e8 disponibile dal menu della tray.":
+        "Dynamic Island v{version} is available from the tray menu.",
+    "Hai gi\u00e0 l'ultima versione ({current}).":
+        "You already have the latest version ({current}).",
+    "La versione {version} \u00e8 disponibile. Versione installata: {current}.":
+        "Version {version} is available. Installed version: {current}.",
+    "Impossibile controllare gli aggiornamenti. Controlla la connessione "
+    "o apri la pagina delle release.":
+        "Could not check for updates. Check your connection or open the "
+        "releases page.",
+    "Scarica e installa": "Download and install",
+    "Apri pagina": "Open page",
+    "Apri pagina release": "Open releases page",
+    "Chiudi": "Close",
+    "Nessuna release pubblicata finora.": "No release published yet.",
+    "Troppe richieste, riprova pi\u00f9 tardi.": "Too many requests, try again later.",
+    "Controlla la connessione.": "Check your connection.",
+    "Installer non firmato: Windows pu\u00f2 mostrare un avviso.":
+        "Unsigned installer: Windows may show a warning.",
+    "Download in corso\u2026": "Download in progress\u2026",
+    "Download in corso\u2026 Installer non firmato: Windows pu\u00f2 mostrare "
+    "un avviso.":
+        "Download in progress\u2026 Unsigned installer: Windows may show a warning.",
+    "Download non riuscito. Apro la pagina delle release.":
+        "Download failed. Opening the releases page.",
+    "Installer avviato. Segui le istruzioni per completare l'aggiornamento.":
+        "Installer started. Follow the instructions to complete the update.",
+    "Installer avviato. Segui le istruzioni per completare l'aggiornamento. "
+    "Installer non firmato: Windows pu\u00f2 mostrare un avviso.":
+        "Installer started. Follow the instructions to complete the update. "
+        "Unsigned installer: Windows may show a warning.",
+    # clipboard
+    "Appunti\u2026": "Clipboard\u2026",
+    "Cerca negli appunti": "Search clipboard",
+    "Copia": "Copy",
+    "Fissa": "Pin",
+    "Non fissare": "Unpin",
+    "Elimina": "Delete",
+    "Svuota": "Clear",
+    "Svuota non fissati": "Clear unpinned",
+    "La cronologia resta su questo PC e non è cifrata; i gestori di password "
+    "sono esclusi.":
+        "History stays on this PC and is not encrypted; password managers are "
+        "excluded.",
+    "Nessun appunto": "No clipboard items",
+    "Appunti non disponibili": "Clipboard unavailable",
+    "Nessun risultato": "No results",
+    "ieri": "yesterday",
+    # timers
+    "Timer": "Timer",
+    "Timer\u2026": "Timer\u2026",
+    "Timer completato": "Timer complete",
+    "Pomodoro": "Pomodoro",
+    "Pomodoro completato": "Pomodoro complete",
+    "Pausa": "Pause",
+    "Pausa terminata": "Break finished",
+    "pausa": "break",
+    "Lavoro": "Work",
+    "Riprendi": "Resume",
+    "Cronometro": "Stopwatch",
+    "Stopwatch": "Stopwatch",
+    "Avvia": "Start",
+    "Minuti": "Minutes",
+    "Etichetta (facoltativa)": "Label (optional)",
+    "Attivi": "Active",
+    "Nessun timer attivo": "No active timers",
+    "Massimo 4 timer attivi": "Maximum 4 active timers",
+    "Timer non disponibili": "Timers unavailable",
+    "Annulla timer": "Cancel timer",
+    "5 min": "5 min",
+    "10 min": "10 min",
+    "25 min": "25 min",
+    "45 min": "45 min",
+    "+5 min": "+5 min",
+    "-5 min": "-5 min",
     # tray / app
     "Mostra / Nascondi": "Show / Hide",
     "Espandi / Comprimi": "Expand / Collapse",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from PySide6.QtGui import QColor, QFont
 
 BG_TOP = QColor(24, 24, 27)
@@ -203,9 +205,13 @@ def format_speed(n: float | None) -> str:
 
 
 def format_clock(seconds: float | None) -> str:
-    if seconds is None or seconds < 0:
-        seconds = 0
-    s = int(round(seconds))
+    try:
+        value = float(seconds) if seconds is not None else 0.0
+        s = int(round(value)) if math.isfinite(value) else 0
+    except (TypeError, ValueError, OverflowError):
+        s = 0
+    if s < 0:
+        s = 0
     if s >= 3600:
         return f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}"
     return f"{s // 60}:{s % 60:02d}"

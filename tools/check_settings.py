@@ -109,6 +109,8 @@ def main() -> int:
         dialog.auto_hide_combo.setCurrentIndex(dialog.auto_hide_combo.findData(300000))
         dialog.top_offset.setValue(42)
         dialog.notification_rows.setValue(50)
+        dialog.auto_update_check.setChecked(False)
+        dialog.update_check_hours.setValue(6)
         dialog.panel_checks["show_weather"].setChecked(False)
         dialog.autostart_check.setChecked(True)
         dialog.saved.connect(saved.append)
@@ -123,6 +125,8 @@ def main() -> int:
         assert cfg["notification_rows"] == 50
         assert cfg["show_weather"] is False
         assert cfg["autostart"] is True
+        assert cfg["auto_update_check"] is False
+        assert cfg["update_check_hours"] == 6
         assert cfg["record_fps"] == 30
         assert captured and captured[0] is cfg
         assert saved and saved[0] == cfg
@@ -167,21 +171,26 @@ def main() -> int:
         dialog.close()
         print("unknown values ok")
 
-        # B2-B5 controls are disabled but their stored values survive a save.
+        # Pending controls are disabled; clipboard and timers are live since B2.
         i18n.set_language("it")
         pending_cfg = dict(config.DEFAULT_CONFIG)
         pending_cfg["autostart"] = False
         dialog = settings.SettingsDialog(pending_cfg)
-        for key in ("show_notifications", "show_clipboard", "show_timers",
+        for key in ("show_notifications",
                     "show_lyrics", "show_battery", "show_volume_hud",
                     "show_quotas", "show_calendar_events", "show_approvals"):
             assert not dialog.panel_checks[key].isEnabled(), key
             assert i18n.t("prossimamente") in dialog.panel_checks[key].text(), key
         for widget in (dialog.notification_rows, dialog.max_calendar_rows,
-                       dialog.clipboard_max, dialog.calendar_ics_edit,
+                       dialog.calendar_ics_edit,
                        dialog.command_hotkey_edit, dialog.record_fps_combo):
             assert not widget.isEnabled()
         assert dialog.panel_checks["show_weather"].isEnabled()
+        assert dialog.panel_checks["show_clipboard"].isEnabled()
+        assert dialog.panel_checks["show_timers"].isEnabled()
+        assert not dialog.panel_checks["show_clipboard"].isChecked()
+        assert dialog.clipboard_max.isEnabled()
+        assert "non è cifrata" in dialog.clipboard_disclosure.text()
         dialog.panel_checks["show_clipboard"].setChecked(False)
         dialog.notification_rows.setValue(12)
         dialog.save()
