@@ -300,6 +300,87 @@ EN: dict[str, str] = {
     "45 min": "45 min",
     "+5 min": "+5 min",
     "-5 min": "-5 min",
+    # screenshot / recording / command bar / phone
+    "Screenshot": "Screenshot",
+    "Screenshot salvato": "Screenshot saved",
+    "Screenshot non riuscito": "Screenshot failed",
+    "Impossibile salvare l'immagine.": "Could not save the image.",
+    "Testo riconosciuto/copiato": "Text recognized/copied",
+    "Testo riconosciuto": "Text recognized",
+    "Copia testo OCR": "Copy OCR text",
+    "Registra schermo": "Record screen",
+    "Ferma registrazione": "Stop recording",
+    "Registrazione avviata": "Recording started",
+    "Registrazione terminata": "Recording finished",
+    "Registrazione non disponibile": "Recording unavailable",
+    "Registrazione non salvata": "Recording not saved",
+    "Registrazione interrotta": "Recording interrupted",
+    "ffmpeg si \u00e8 chiuso prima del previsto.":
+        "ffmpeg exited unexpectedly.",
+    "ffmpeg non trovato o registrazione gi\u00e0 attiva.":
+        "ffmpeg not found or recording already active.",
+    "Nessun file registrato.": "No recorded file.",
+    "Scorciatoia non valida (es. ctrl+alt+space).":
+        "Invalid shortcut (e.g. ctrl+alt+space).",
+    "Scorciatoia gi\u00e0 in uso da un altro programma.":
+        "Shortcut already in use by another program.",
+    "Scorciatoia globale non disponibile: {hotkey}":
+        "Global shortcut unavailable: {hotkey}",
+    "La registrazione \u00e8 solo video; l'OCR \u00e8 opzionale. Il collegamento "
+    "telefono usa la LAN via HTTP.":
+        "Recording is video only; OCR is optional. The phone link uses the LAN "
+        "over HTTP.",
+    "Comandi": "Commands",
+    "Comandi\u2026": "Commands\u2026",
+    "Digita un comando\u2026": "Type a command\u2026",
+    "Apri le impostazioni": "Open settings",
+    "Mappa": "Map",
+    "Workmap e sessioni": "Workmap and sessions",
+    "Cronologia appunti": "Clipboard history",
+    "Timer, Pomodoro e cronometro": "Timers, Pomodoro and stopwatch",
+    "Cronologia notifiche": "Notification history",
+    "Cattura lo schermo": "Capture the screen",
+    "Avvia o ferma la registrazione": "Start or stop recording",
+    "Richieste di approvazione": "Approval requests",
+    "Trasferisci file dal telefono": "Transfer files from your phone",
+    # phone transfer dialog (LAN)
+    "Telefono": "Phone",
+    "Telefono\u2026": "Phone\u2026",
+    "Indirizzo di rete": "Network address",
+    "Invia file all'isola o scarica quelli presenti.":
+        "Send files to the island or download the ones already there.",
+    "QR non disponibile: usa il link.": "QR unavailable: use the link.",
+    "Copia link": "Copy link",
+    "Link copiato": "Link copied",
+    "Riavvia": "Restart",
+    "Aggiorna": "Refresh",
+    "Scade tra": "Expires in",
+    "Sessione scaduta": "Session expired",
+    "File ricevuto:": "File received:",
+    "File sull'isola": "Files on the island",
+    "Nessun file sull'isola.": "No files on the island.",
+    "Scaricabile dalla pagina del telefono": "Downloadable from the phone page",
+    "Impossibile avviare il server di trasferimento.":
+        "Could not start the transfer server.",
+    "Stessa Wi-Fi \u00b7 link valido 10 minuti \u00b7 server attivo solo con "
+    "questa finestra aperta":
+        "Same Wi-Fi \u00b7 link valid for 10 minutes \u00b7 server active only "
+        "while this window is open",
+    # LAN page (rendered by transfer.py in the UI language)
+    "Trasferimento": "Transfer",
+    "Scegli un file": "Choose a file",
+    "oppure trascinalo qui": "or drag it here",
+    "chiudi la finestra sull'isola per interrompere.":
+        "close the window on the island to stop.",
+    "Solo nella stessa rete Wi-Fi. La pagina scade da sola.":
+        "Same Wi-Fi network only. The page expires on its own.",
+    "La connessione non \u00e8 cifrata (HTTP): usala solo sulla tua rete.":
+        "The connection is not encrypted (HTTP): use it only on your network.",
+    "Invio": "Sending",
+    "Errore:": "Error:",
+    "troppo grande": "too large",
+    "rete": "network",
+    "scaduta": "expired",
     # tray / app
     "Mostra / Nascondi": "Show / Hide",
     "Espandi / Comprimi": "Expand / Collapse",

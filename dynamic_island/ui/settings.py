@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QFormLayo
                                QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from .. import autostart, config, platform
+from .. import autostart, config, platform, theme
 from ..i18n import set_language, t
 from ..version import __version__
+from .command import parse_hotkey, probe_hotkey
 from .dialogs import Dialog
 
 PANEL_ITEMS = (
@@ -39,10 +40,8 @@ PANEL_ITEMS = (
     ("show_approvals", "Approvazioni"),
 )
 
-# Features that only arrive in B5: visible but disabled until then.
-PENDING_KEYS = {
-    "command_hotkey", "record_fps",
-}
+# All former pending controls are live; the set is kept for future batches.
+PENDING_KEYS: set[str] = set()
 
 AUTO_HIDE = (
     ("30 secondi", 30000),
@@ -56,7 +55,7 @@ AUTO_HIDE = (
 def _int(value, fallback: int) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return int(fallback)
 
 
@@ -274,21 +273,48 @@ class SettingsDialog(Dialog):
         self.calendar_ics_edit.setProperty("path", True)
         form.addRow(t("Calendario ICS"), self.calendar_ics_edit)
 
-        self.command_hotkey_edit = _pending(QLineEdit(
+        self.command_hotkey_edit = QLineEdit(
             str(cfg.get("command_hotkey") or config.DEFAULT_CONFIG["command_hotkey"])
-        ))
+        )
         self.command_hotkey_edit.setProperty("path", True)
-        form.addRow(_suffix(t("Scorciatoia comandi")), self.command_hotkey_edit)
+        self.command_hotkey_edit.setPlaceholderText("ctrl+alt+space")
+        self.command_hotkey_edit.textChanged.connect(self._validate_hotkey)
+        form.addRow(t("Scorciatoia comandi"), self.command_hotkey_edit)
 
-        self.record_fps_combo = _pending(QComboBox())
+        self.hotkey_error = QLabel()
+        self.hotkey_error.setWordWrap(True)
+        self.hotkey_error.setStyleSheet(f"color: {theme.RED.name()};")
+        self.hotkey_error.hide()
+        form.addRow(self.hotkey_error)
+
+        self.record_fps_combo = QComboBox()
         for fps in (15, 30, 60):
             self.record_fps_combo.addItem(f"{fps} fps", fps)
         record_fps = _int(cfg.get("record_fps"), 30)
         if record_fps not in (15, 30, 60):
             record_fps = 30
         _select(self.record_fps_combo, record_fps)
-        form.addRow(_suffix(t("FPS registrazione")), self.record_fps_combo)
+        form.addRow(t("FPS registrazione"), self.record_fps_combo)
+
+        self.ocr_copy_check = QCheckBox(t("Copia testo OCR"))
+        self.ocr_copy_check.setChecked(bool(cfg.get("ocr_copy", False)))
+        form.addRow(self.ocr_copy_check)
+
+        capture_note = QLabel(t(
+            "La registrazione \u00e8 solo video; l'OCR \u00e8 opzionale. "
+            "Il collegamento telefono usa la LAN via HTTP."))
+        capture_note.setProperty("muted", True)
+        capture_note.setWordWrap(True)
+        form.addRow(capture_note)
+        self._validate_hotkey()
         return box
+
+    def _validate_hotkey(self) -> bool:
+        valid = parse_hotkey(self.command_hotkey_edit.text()) is not None
+        self.hotkey_error.setText(
+            "" if valid else t("Scorciatoia non valida (es. ctrl+alt+space)."))
+        self.hotkey_error.setVisible(not valid)
+        return valid
 
     def _approvals(self, cfg: dict) -> QGroupBox:
         box = QGroupBox(t("Approvazioni"))
@@ -419,11 +445,33 @@ class SettingsDialog(Dialog):
             return
         cfg = self.cfg
         language = str(self.language_combo.currentData() or "it")
+        hotkey = self.command_hotkey_edit.text().strip()
+        if not self._validate_hotkey():
+            QMessageBox.warning(
+                self, t("Scorciatoia comandi"),
+                t("Scorciatoia non valida (es. ctrl+alt+space)."))
+            self.command_hotkey_edit.setFocus()
+            return
+        active = str(cfg.get("command_hotkey") or "").strip()
+        active_pair = parse_hotkey(active) if active else None
+        same_key = active_pair is not None and parse_hotkey(hotkey) == active_pair
+        if hotkey != active and not same_key:
+            try:
+                available = probe_hotkey(hotkey)
+            except Exception:
+                available = False
+            if not available:
+                message = t("Scorciatoia già in uso da un altro programma.")
+                self.hotkey_error.setText(message)
+                self.hotkey_error.show()
+                QMessageBox.warning(self, t("Scorciatoia comandi"), message)
+                self.command_hotkey_edit.setFocus()
+                return
         cfg["theme"] = str(self.theme_combo.currentData() or "notte")
         cfg["language"] = language
         cfg["weather_city"] = self.weather_city_edit.text().strip()
         cfg["calendar_ics"] = self.calendar_ics_edit.text().strip()
-        cfg["command_hotkey"] = self.command_hotkey_edit.text().strip()
+        cfg["command_hotkey"] = hotkey
 
         for key, check in self.panel_checks.items():
             cfg[key] = bool(check.isChecked())
@@ -444,6 +492,7 @@ class SettingsDialog(Dialog):
         ):
             cfg[key] = _int(box.value(), config.DEFAULT_CONFIG[key])
         cfg["record_fps"] = _int(self.record_fps_combo.currentData(), 30)
+        cfg["ocr_copy"] = bool(self.ocr_copy_check.isChecked())
         cfg["approvals_port"] = _int(
             self.approvals_port.value(), config.DEFAULT_CONFIG["approvals_port"])
         cfg["approvals_timeout_s"] = _int(

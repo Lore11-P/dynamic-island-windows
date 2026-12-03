@@ -16,7 +16,7 @@ from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
                            QPixmap, QRegion)
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
-from .. import config, icons, platform, theme
+from .. import capture, config, icons, platform, theme
 from ..i18n import (DAYS_IT, MONTHS_IT, WEEK_IT, day_name, month_name, t,
                     week_letters)
 from ..spring import Ease, Spring
@@ -50,6 +50,10 @@ _LOG = logging.getLogger("island")
 
 class Island(QWidget):
     focus_changed = Signal(bool)
+    screenshot_requested = Signal()
+    record_requested = Signal()
+    phone_requested = Signal()
+    commands_requested = Signal()
 
     def __init__(self, hub, cfg: dict, demo: bool = False):
         super().__init__(None)
@@ -1004,13 +1008,13 @@ class Island(QWidget):
                    align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
 
     # ---------------------------------------------------------- notification
-    def show_notification(self, payload: dict) -> None:
+    def show_notification(self, payload: dict) -> bool:
         if self._user_hidden or self._focus_mode:
-            return
+            return False
         if (payload.get("kind") == "volume"
                 and (self._expanded or self._pinned or self._hover)):
             # Never collapse a panel the user opened, pinned or is hovering.
-            return
+            return False
         self._notification = dict(payload)
         self._notif_start = time.monotonic()
         self._notif_dur = max(1.6, float(self.cfg.get("notification_ms", 3000)) / 1000.0)
@@ -1028,6 +1032,7 @@ class Island(QWidget):
         self.show()
         self.raise_()
         self.update()
+        return True
 
     def _paint_notification(self, p: QPainter, rect: QRectF) -> None:
         n = self._notification
@@ -2802,6 +2807,16 @@ class Island(QWidget):
                      else t("Approvazioni\u2026"))
             menu.addAction(label).triggered.connect(
                 lambda: self.open_approvals())
+        menu.addSeparator()
+        menu.addAction(t("Screenshot")).triggered.connect(
+            self.screenshot_requested.emit)
+        record_label = (t("Ferma registrazione") if capture.recording()
+                        else t("Registra schermo"))
+        menu.addAction(record_label).triggered.connect(self.record_requested.emit)
+        menu.addAction(t("Telefono\u2026")).triggered.connect(
+            self.phone_requested.emit)
+        menu.addAction(t("Comandi\u2026")).triggered.connect(
+            self.commands_requested.emit)
         menu.addSeparator()
         quit_action = menu.addAction(t("Esci"))
         quit_action.triggered.connect(QApplication.quit)

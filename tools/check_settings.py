@@ -174,7 +174,7 @@ def main() -> int:
         dialog.close()
         print("unknown values ok")
 
-        # B4 features are live; B5 controls stay pending.
+        # B4 and B5 features are live; no pending controls remain.
         i18n.set_language("it")
         pending_cfg = dict(config.DEFAULT_CONFIG)
         pending_cfg["autostart"] = False
@@ -190,7 +190,9 @@ def main() -> int:
                        dialog.approvals_port, dialog.approvals_timeout):
             assert widget.isEnabled(), widget
         for widget in (dialog.command_hotkey_edit, dialog.record_fps_combo):
-            assert not widget.isEnabled(), widget
+            assert widget.isEnabled(), widget
+        assert dialog.command_hotkey_edit.text() == pending_cfg["command_hotkey"]
+        assert not settings.PENDING_KEYS
         assert dialog.notification_rows.isEnabled()
         assert dialog.panel_checks["show_weather"].isEnabled()
         assert dialog.panel_checks["show_clipboard"].isEnabled()

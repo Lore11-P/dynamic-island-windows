@@ -71,6 +71,7 @@ DEFAULT_CONFIG = {
     "command_hotkey": "ctrl+alt+space",
     "record_fps": 30,
     "record_audio": False,
+    "ocr_copy": False,
     "processes_poll_ms": 2500,
     "processes_gpu_poll_ms": 8000,
     "max_process_rows": 10,

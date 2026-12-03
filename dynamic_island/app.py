@@ -19,6 +19,8 @@ from . import autostart, config, i18n, platform, theme, updater
 from .bridge import DownloadBridge
 from .i18n import t
 from .providers.hub import Hub
+from .ui.actions import CaptureActions
+from .ui.command import CommandBar, GlobalHotkey, default_commands, format_hotkey
 from .ui.island import Island
 from .version import __version__
 
@@ -136,8 +138,13 @@ def main() -> None:
             bridge = None
 
     hub.start()
+    actions = CaptureActions(hub, island, app,
+                             copy_ocr=bool(cfg.get("ocr_copy", False)))
 
     state = {"intent": True, "fs_hidden": False, "language": i18n.language()}
+    hotkey: GlobalHotkey | None = None
+    command_bar: CommandBar | None = None
+    phone_dialog = None
 
     def show_island() -> None:
         if island._focus_mode:
@@ -217,11 +224,46 @@ def main() -> None:
         island.reveal()
 
     tray = QSystemTrayIcon(_tray_icon(), app)
+    actions.tray = tray
     tray.setToolTip(config.APP_NAME + " \u00b7 "
                     + t("cursore in alto al centro per mostrarla"))
     if platform.IS_LINUX and not QSystemTrayIcon.isSystemTrayAvailable():
         _log("tray non disponibile: usa il menu col tasto destro sull'isola")
     menu = QMenu()
+
+    def commands_label() -> str:
+        shortcut = str(cfg.get("command_hotkey") or "").strip()
+        if hotkey is not None and hotkey.started:
+            shortcut = hotkey.hotkey
+        label = t("Comandi\u2026")
+        return f"{label}\t{format_hotkey(shortcut)}" if shortcut else label
+
+    def start_hotkey() -> bool:
+        nonlocal hotkey
+        if hotkey is not None:
+            if hotkey.reconfigure(cfg):
+                return True
+            name = str(cfg.get("command_hotkey") or "")
+            _log(f"command hotkey {name!r} unavailable; keeping the old one")
+            if platform.IS_WINDOWS:
+                tray.showMessage(
+                    config.APP_NAME,
+                    t("Scorciatoia globale non disponibile: {hotkey}").format(
+                        hotkey=name),
+                )
+            return False
+        hotkey = GlobalHotkey(cfg, app)
+        hotkey.activated.connect(open_commands)
+        if not hotkey.start():
+            _log(f"command hotkey {hotkey.hotkey!r} unavailable")
+            if platform.IS_WINDOWS:
+                tray.showMessage(
+                    config.APP_NAME,
+                    t("Scorciatoia globale non disponibile: {hotkey}").format(
+                        hotkey=hotkey.hotkey),
+                )
+            return False
+        return True
 
     auto_actions: list[tuple[int, object]] = []
 
@@ -242,6 +284,11 @@ def main() -> None:
             action.blockSignals(True)
             action.setChecked(ms == current_auto)
             action.blockSignals(False)
+        if (hotkey is None or hotkey.hotkey != cfg.get("command_hotkey")
+                or not hotkey.started):
+            start_hotkey()
+        actions.copy_ocr = bool(cfg.get("ocr_copy", False))
+        act_commands.setText(commands_label())
         island.update()
         tray.setIcon(_tray_icon())
         if language != state["language"]:
@@ -303,6 +350,93 @@ def main() -> None:
 
         hub.changed.connect(update_approvals_action)
         update_approvals_action()
+
+    def _forget_phone(closed) -> None:
+        nonlocal phone_dialog
+        if phone_dialog is closed:
+            phone_dialog = None
+
+    def open_phone() -> None:
+        nonlocal phone_dialog
+        if phone_dialog is not None:
+            try:
+                if phone_dialog.isVisible():
+                    phone_dialog.raise_()
+                    phone_dialog.activateWindow()
+                    return
+            except RuntimeError:
+                phone_dialog = None
+        from .ui.transfer import TransferDialog
+
+        phone_dialog = TransferDialog(hub, island)
+        phone_dialog.destroyed.connect(
+            lambda *_args, closed=phone_dialog: _forget_phone(closed))
+        phone_dialog.show()
+
+    def _forget_command_bar(bar) -> None:
+        nonlocal command_bar
+        if command_bar is bar:
+            command_bar = None
+
+    def build_commands() -> list[dict]:
+        callbacks = {
+            "settings": open_settings,
+            "map": open_map,
+            "clipboard": open_clipboard if hub.clipboard_provider is not None else None,
+            "timers": open_timers if hub.timers_provider is not None else None,
+            "notifications": (open_notifications
+                              if cfg.get("show_notifications", True) else None),
+            "screenshot": take_screenshot,
+            "record": actions.toggle_recording,
+            "phone": open_phone,
+        }
+        if cfg.get("show_approvals", True):
+            callbacks["approvals"] = lambda: island.open_approvals()
+        return default_commands(callbacks)
+
+    def take_screenshot() -> None:
+        if command_bar is not None:
+            try:
+                command_bar.close()
+            except RuntimeError:
+                pass
+        actions.screenshot()
+
+    def open_commands() -> None:
+        nonlocal command_bar
+        if command_bar is not None:
+            try:
+                if command_bar.isVisible():
+                    command_bar.raise_()
+                    command_bar.activateWindow()
+                    return
+            except RuntimeError:
+                command_bar = None
+        bar = CommandBar(build_commands())
+        command_bar = bar
+        bar.destroyed.connect(
+            lambda *_args, closed=bar: _forget_command_bar(closed))
+        bar.open_bar()
+
+    island.screenshot_requested.connect(take_screenshot)
+    island.record_requested.connect(actions.toggle_recording)
+    island.phone_requested.connect(open_phone)
+    island.commands_requested.connect(open_commands)
+
+    act_screenshot = menu.addAction(t("Screenshot"))
+    act_screenshot.triggered.connect(take_screenshot)
+    act_record = menu.addAction(t("Registra schermo"))
+    act_record.triggered.connect(actions.toggle_recording)
+
+    def update_record_action(active: bool) -> None:
+        act_record.setText(
+            t("Ferma registrazione") if active else t("Registra schermo"))
+
+    actions.recording_changed.connect(update_record_action)
+    act_phone = menu.addAction(t("Telefono\u2026"))
+    act_phone.triggered.connect(open_phone)
+    act_commands = menu.addAction(commands_label())
+    act_commands.triggered.connect(open_commands)
     menu.addSeparator()
 
     act_toggle = menu.addAction(t("Mostra / Nascondi"))
@@ -642,6 +776,7 @@ def main() -> None:
     tray.activated.connect(lambda reason: toggle_island()
                            if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()
+    start_hotkey()
 
     if not demo and bool(cfg.get("auto_update_check", True)):
         QTimer.singleShot(8000, lambda: check_updates(False))
@@ -676,6 +811,20 @@ def main() -> None:
     fs_timer.start()
 
     def shutdown() -> None:
+        try:
+            if hotkey is not None:
+                hotkey.stop()
+        except Exception:
+            pass
+        try:
+            actions.shutdown()
+        except Exception:
+            pass
+        try:
+            if phone_dialog is not None:
+                phone_dialog.close()
+        except Exception:
+            pass
         try:
             hub.stop()
         except Exception:
