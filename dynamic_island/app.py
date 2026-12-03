@@ -254,7 +254,7 @@ def main() -> None:
     def open_settings() -> None:
         from .ui.settings import SettingsDialog
 
-        dialog = SettingsDialog(cfg)
+        dialog = SettingsDialog(cfg, hub=hub)
         dialog.saved.connect(apply_settings)
         dialog.exec()
 
@@ -287,6 +287,22 @@ def main() -> None:
     if cfg.get("show_notifications", True):
         act_notifications = menu.addAction(t("Notifiche\u2026"))
         act_notifications.triggered.connect(open_notifications)
+
+    if cfg.get("show_approvals", True):
+        def open_approvals() -> None:
+            island.open_approvals()
+
+        act_approvals = menu.addAction(t("Approvazioni\u2026"))
+        act_approvals.triggered.connect(open_approvals)
+
+        def update_approvals_action() -> None:
+            count = island.hub.approvals_count()
+            act_approvals.setText(
+                f"{t('Approvazioni')} ({count})\u2026" if count
+                else t("Approvazioni\u2026"))
+
+        hub.changed.connect(update_approvals_action)
+        update_approvals_action()
     menu.addSeparator()
 
     act_toggle = menu.addAction(t("Mostra / Nascondi"))

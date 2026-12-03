@@ -9,6 +9,8 @@ PyInstaller top-level script, so a tiny absolute-import launcher is generated.
 """
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
+
 ROOT = Path(SPECPATH).resolve().parent
 ENTRY = ROOT / "build" / "pyinstaller_entry.py"
 ENTRY.parent.mkdir(parents=True, exist_ok=True)
@@ -22,6 +24,7 @@ DATA = (
     (ROOT / "README.md", "."),
 )
 datas = [(str(src), dest) for src, dest in DATA if src.exists()]
+datas += collect_data_files("tzdata")
 
 ICON = ROOT / "packaging" / "icon.ico"
 

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QRect  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLabel  # noqa: E402
 
 from dynamic_island import config, i18n, theme  # noqa: E402
 from dynamic_island.ui import settings  # noqa: E402
@@ -101,6 +101,9 @@ def main() -> int:
         assert dialog.minimumWidth() >= 420
         assert "background-color" in dialog.styleSheet()
         assert dialog.calendar_ics_edit.property("path") is True
+        labels = " ".join(label.text() for label in dialog.findChildren(QLabel))
+        assert "riavvio" in labels, "settings does not mention the required restart"
+        assert dialog.approvals_timeout.maximum() <= 55
 
         dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("chiaro"))
         dialog.language_combo.setCurrentIndex(dialog.language_combo.findData("en"))
@@ -171,22 +174,23 @@ def main() -> int:
         dialog.close()
         print("unknown values ok")
 
-        # B3 features are live; B4-B5 controls stay pending.
+        # B4 features are live; B5 controls stay pending.
         i18n.set_language("it")
         pending_cfg = dict(config.DEFAULT_CONFIG)
         pending_cfg["autostart"] = False
         dialog = settings.SettingsDialog(pending_cfg)
         for key in ("show_quotas", "show_calendar_events", "show_approvals"):
-            assert not dialog.panel_checks[key].isEnabled(), key
-            assert i18n.t("prossimamente") in dialog.panel_checks[key].text(), key
+            assert dialog.panel_checks[key].isEnabled(), key
+            assert i18n.t("prossimamente") not in dialog.panel_checks[key].text(), key
         for key in ("show_notifications", "show_lyrics",
                     "show_battery", "show_volume_hud"):
             assert dialog.panel_checks[key].isEnabled(), key
             assert i18n.t("prossimamente") not in dialog.panel_checks[key].text(), key
-        for widget in (dialog.max_calendar_rows,
-                       dialog.calendar_ics_edit,
-                       dialog.command_hotkey_edit, dialog.record_fps_combo):
-            assert not widget.isEnabled()
+        for widget in (dialog.max_calendar_rows, dialog.calendar_ics_edit,
+                       dialog.approvals_port, dialog.approvals_timeout):
+            assert widget.isEnabled(), widget
+        for widget in (dialog.command_hotkey_edit, dialog.record_fps_combo):
+            assert not widget.isEnabled(), widget
         assert dialog.notification_rows.isEnabled()
         assert dialog.panel_checks["show_weather"].isEnabled()
         assert dialog.panel_checks["show_clipboard"].isEnabled()

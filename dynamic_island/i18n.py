@@ -66,6 +66,19 @@ EN: dict[str, str] = {
     "5 ore": "5 hours",
     "Settimana": "Week",
     "Mese": "Month",
+    "piano": "plan",
+    "piano {plan}": "{plan} plan",
+    "contesto": "context",
+    "token oggi": "tokens today",
+    "token sessione": "session tokens",
+    "token di contesto": "context tokens",
+    "usati": "used",
+    "reset": "resets",
+    "Senza titolo": "Untitled",
+    "Calendario": "Calendar",
+    "Calendario non disponibile": "Calendar unavailable",
+    "Domani": "Tomorrow",
+    "In corso": "In progress",
     "spento": "off",
     "Connesso": "Connected",
     "Non connesso": "Not connected",
@@ -136,8 +149,46 @@ EN: dict[str, str] = {
     "Testi brano": "Lyrics",
     "Batteria": "Battery",
     "Quote": "Quotas",
+    "Quote AI": "AI quotas",
     "Eventi calendario": "Calendar events",
     "Approvazioni": "Approvals",
+    "Approvazioni\u2026": "Approvals\u2026",
+    "Approvazione richiesta": "Approval requested",
+    "Consenti": "Allow",
+    "Nega": "Deny",
+    "Nega tutte": "Deny all",
+    "Nessuna richiesta in attesa": "No pending requests",
+    "in attesa": "waiting",
+    "rimasti": "left",
+    "Tutto il giorno": "All day",
+    "Agente": "Agent",
+    "Hook Claude Code": "Claude Code hook",
+    "Hook installato in {path}": "Hook installed in {path}",
+    "Scrive ~/.claude/settings.json con backup. Continuare?":
+        "Writes ~/.claude/settings.json with a backup. Continue?",
+    "Riavvia Claude Code dopo l'installazione. File: {path}":
+        "Restart Claude Code after installing. File: {path}",
+    "Approvazioni non disponibili": "Approvals unavailable",
+    "server non attivo (porta occupata)": "server unavailable (port busy)",
+    "server non attivo": "server unavailable",
+    "Richiesta scaduta o gi\u00e0 risolta.":
+        "Request expired or already resolved.",
+    "Il timeout effettivo \u00e8 al massimo ~49 s: il client interrompe prima.":
+        "The effective timeout is at most ~49 s: the client gives up first.",
+    "Il plugin OpenCode \u00e8 solo per la V1; OpenCode 2.x non \u00e8 supportato.":
+        "The OpenCode plugin is V1-only; OpenCode 2.x is not supported.",
+    "L'installazione dell'hook non \u00e8 disponibile nella build pacchettizzata.":
+        "The hook cannot be installed in the packaged build.",
+    "Porta approvazioni": "Approvals port",
+    "Timeout approvazioni": "Approvals timeout",
+    "Le approvazioni ascoltano solo 127.0.0.1; il token resta locale.":
+        "Approvals only listen on 127.0.0.1; the token stays local.",
+    "Plugin OpenCode": "OpenCode plugin",
+    "Il plugin OpenCode \u00e8 manuale: copia scripts/opencode_approval_plugin.js "
+    "nella cartella dei plugin.":
+        "The OpenCode plugin is manual: copy scripts/opencode_approval_plugin.js "
+        "into its plugins folder.",
+    "Apri cartella script": "Open scripts folder",
     "Distanza dal bordo": "Distance from the edge",
     "Ritardo espansione": "Expand delay",
     "Ritardo chiusura": "Collapse delay",
@@ -159,6 +210,13 @@ EN: dict[str, str] = {
         "Theme and language apply immediately; other values, including "
         "provider toggles, at restart. Disabled items are coming in a future "
         "update.",
+    "Tema e lingua si applicano subito; quote, calendario e approvazioni "
+    "richiedono il riavvio. Le voci disattivate arrivano con i prossimi "
+    "aggiornamenti.":
+        "Theme and language apply immediately; quotas, calendar and approvals "
+        "need a restart. Disabled items are coming in a future update.",
+    "Le modifiche a porta e timeout delle approvazioni richiedono il riavvio.":
+        "Approval port and timeout changes need a restart.",
     # updates
     "Aggiornamenti": "Updates",
     "Controlla aggiornamenti all'avvio": "Check for updates at startup",

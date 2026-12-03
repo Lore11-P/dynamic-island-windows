@@ -8,12 +8,15 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from .. import config, theme
+from .. import config, platform, theme
 from ..convert import ConversionManager
 from ..i18n import t
 from ..shelf import FileShelf
 from .activities import ActivitiesProvider
+from .approvals import MAX_PENDING as MAX_APPROVALS
+from .approvals import ApprovalProvider
 from .bluetooth import BluetoothProvider
+from .calendar import CalendarProvider
 from .clipboard import ClipboardProvider
 from .downloads import DownloadsProvider
 from .external_agents import ExternalAgentsProvider
@@ -23,6 +26,8 @@ from .notifications import NotificationsProvider
 from .opencode_usage import OpenCodeUsageProvider
 from .power import PowerProvider
 from .processes import ProcessesProvider
+from .quotas import MAX_ROWS as MAX_QUOTA_ROWS
+from .quotas import QuotasProvider
 from .steam import SteamProvider
 from .system import SystemProvider
 from .timers import TimersProvider
@@ -50,6 +55,7 @@ def _id_newer(current, previous) -> bool:
 class Hub(QObject):
     changed = Signal()
     notify = Signal(object)
+    approval_requested = Signal()
 
     def __init__(self, cfg: dict, demo: bool = False, bridge=None):
         super().__init__()
@@ -81,6 +87,14 @@ class Hub(QObject):
         self.notifications: list[dict] = []
         self.notifications_latest = None
         self.notifications_hidden: set = set()
+        self.quotas: list[dict] = []
+        self.calendar: list[dict] = []
+        self.calendar_error: str | None = None
+        self.approvals: list[dict] = []
+        self.approvals_error: str | None = None
+        self._approvals_primed = False
+        self._approvals_count = 0
+        self._approvals_ids: set = set()
         self._lyrics_track: tuple | None = None
         self._lyrics_seq = 0
         self._volume_sig: tuple | None = None
@@ -124,6 +138,9 @@ class Hub(QObject):
         self.power_provider: PowerProvider | None = None
         self.volume_provider: VolumeProvider | None = None
         self.notifications_provider: NotificationsProvider | None = None
+        self.quotas_provider: QuotasProvider | None = None
+        self.calendar_provider: CalendarProvider | None = None
+        self.approvals_provider: ApprovalProvider | None = None
 
         if demo:
             self._load_demo()
@@ -220,6 +237,21 @@ class Hub(QObject):
             self.notifications_provider.updated.connect(self._on_notifications)
             self._providers.append(self.notifications_provider)
 
+        if cfg.get("show_quotas", True):
+            self.quotas_provider = QuotasProvider(cfg)
+            self.quotas_provider.updated.connect(self._on_quotas)
+            self._providers.append(self.quotas_provider)
+
+        if cfg.get("show_calendar_events", True):
+            self.calendar_provider = CalendarProvider(cfg)
+            self.calendar_provider.updated.connect(self._on_calendar)
+            self._providers.append(self.calendar_provider)
+
+        if cfg.get("show_approvals", True):
+            self.approvals_provider = ApprovalProvider(cfg)
+            self.approvals_provider.updated.connect(self._on_approvals)
+            self._providers.append(self.approvals_provider)
+
     def set_logger(self, fn) -> None:
         self._log = fn
         for p in self._providers:
@@ -231,9 +263,20 @@ class Hub(QObject):
     def start(self) -> None:
         for p in self._providers:
             try:
-                p.start()
+                started = p.start()
             except Exception as exc:
                 self._log(f"provider start failed: {exc}")
+                if p is self.approvals_provider:
+                    self.approvals_error = str(exc) or t("Approvazioni non disponibili")
+                continue
+            if p is self.approvals_provider:
+                if started is False:
+                    message = getattr(p, "error", "") or t("Approvazioni non disponibili")
+                    self.approvals_error = message
+                    self._log(
+                        f"approvals: server unavailable ({message}); approvals disabled")
+                else:
+                    self.approvals_error = None
 
     def stop(self) -> None:
         for p in self._providers:
@@ -568,6 +611,120 @@ class Hub(QObject):
         if notification_id is not None and notification_id not in self._notifications_seen:
             self._notifications_seen.append(notification_id)
 
+    def _on_quotas(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else {}
+        items = [dict(item) for item in data.get("items") or []
+                 if isinstance(item, dict)][:MAX_QUOTA_ROWS]
+        self.quotas = items
+        self.changed.emit()
+
+    def _on_calendar(self, payload) -> None:
+        data = payload if isinstance(payload, dict) else {}
+        try:
+            limit = max(0, int(self.cfg.get("max_calendar_rows", 3)))
+        except (TypeError, ValueError):
+            limit = 3
+        self.calendar = [dict(item) for item in data.get("items") or []
+                         if isinstance(item, dict)][:limit]
+        error = data.get("error")
+        self.calendar_error = error if isinstance(error, str) and error else None
+        self.changed.emit()
+
+    def _on_approvals(self, payload) -> None:
+        items = [dict(item) for item in payload or []
+                 if isinstance(item, dict)][:MAX_APPROVALS]
+        self.approvals = items
+        current_ids = {item.get("id") for item in items if item.get("id") is not None}
+        unseen = [item for item in items if item.get("id") not in self._approvals_ids]
+        self._approvals_ids = current_ids
+        self._approvals_primed = True
+        self._approvals_count = len(items)
+        if unseen:
+            self._approval_alert(unseen[-1])
+        self.changed.emit()
+
+    def _approval_alert(self, item: dict) -> None:
+        tool = " ".join(str(item.get("tool") or "").split()) or t("Agente")
+        summary = " ".join(str(item.get("summary") or "").split())
+        subtitle = f"{tool} \u00b7 {summary}" if summary else tool
+        self.notify.emit({
+            "kind": "approval",
+            "title": t("Approvazione richiesta"),
+            "subtitle": subtitle[:120],
+            "accent": theme.ACCENT,
+        })
+        self.approval_requested.emit()
+
+    def resolve_approval(self, request_id: str, allow: bool) -> bool:
+        provider = self.approvals_provider
+        if provider is None:
+            if not self.demo:
+                return False
+            kept = [item for item in self.approvals if item.get("id") != request_id]
+            if len(kept) == len(self.approvals):
+                return False
+            self.approvals = kept
+            self._approvals_count = len(kept)
+            self._approvals_ids = {item.get("id") for item in kept}
+            self.changed.emit()
+            return True
+        try:
+            return bool(provider.resolve(request_id, allow))
+        except Exception:
+            return False
+
+    def deny_all_approvals(self) -> int:
+        provider = self.approvals_provider
+        if provider is None:
+            if not self.demo:
+                return 0
+            count = len(self.approvals)
+            if count:
+                self.approvals = []
+                self._approvals_count = 0
+                self._approvals_ids = set()
+                self.changed.emit()
+            return count
+        try:
+            return int(provider.deny_all())
+        except Exception:
+            return 0
+
+    def calendar_join(self, item: dict) -> bool:
+        url = str((item or {}).get("join_url") or "").strip()
+        if not url.lower().startswith(("http://", "https://")):
+            return False
+        platform.open_url(url)
+        return True
+
+    def quotas_count(self) -> int:
+        return len(self.quotas)
+
+    def approvals_count(self) -> int:
+        return len(self.approvals)
+
+    def install_claude_hook(self) -> tuple[bool, str]:
+        """Run the bundled installer; never raises and never shells out."""
+        try:
+            import contextlib
+            import importlib.util
+            import io
+
+            path = config.SCRIPTS_DIR / "install_claude_hook.py"
+            spec = importlib.util.spec_from_file_location(
+                "dynamic_island_install_claude_hook", path)
+            if spec is None or spec.loader is None:
+                return False, t("Script di configurazione non trovato.")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.install()
+            return True, t("Hook installato in {path}").format(
+                path=module.settings_path())
+        except Exception as exc:
+            message = str(exc).strip() or type(exc).__name__
+            return False, t(message)
+
     def notifications_count(self) -> int:
         return len(self.notifications)
 
@@ -860,6 +1017,35 @@ class Hub(QObject):
             },
         ]
         self.notifications_latest = 2
+        self.quotas = [
+            {"provider": "Codex", "label": "5h", "percent": 42.0,
+             "detail": t("piano {plan}").format(plan="plus"),
+             "reset_at": int(now + 3600), "tone": "ok"},
+            {"provider": "Codex", "label": t("Settimana"), "percent": 12.5,
+             "detail": t("piano {plan}").format(plan="plus"),
+             "reset_at": int(now + 86400), "tone": "ok"},
+            {"provider": "Claude", "label": t("contesto"), "percent": 68.0,
+             "detail": "68k / 100k token", "reset_at": None, "tone": "ok"},
+        ]
+        self.calendar = [
+            {"id": "demo-ev-1", "title": "Standup design", "start": int(now + 1800),
+             "end": int(now + 3600), "all_day": False, "location": "Meet",
+             "join_url": "https://meet.example.com/dynamic-island",
+             "calendar": "Lavoro"},
+            {"id": "demo-ev-2", "title": "Rilascio B4", "start": int(now + 86400),
+             "end": int(now + 90000), "all_day": True, "location": "",
+             "join_url": "", "calendar": "Lavoro"},
+        ]
+        self.calendar_error = None
+        self.approvals = [{
+            "id": "demo-approval", "source": "claude", "tool": "Bash",
+            "summary": "npm test", "details": "npm test -- --runInBand",
+            "cwd": "DynamicIsland", "created": now - 12.0, "waiting_s": 12.0,
+            "timeout_s": 240.0,
+        }]
+        self._approvals_count = len(self.approvals)
+        self._approvals_ids = {item.get("id") for item in self.approvals}
+        self._approvals_primed = True
 
     def demo_tick(self, dt: float) -> None:
         if not self.demo or not self.media:

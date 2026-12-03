@@ -1,6 +1,10 @@
 """Settings dialog: appearance, panel sections, behaviour and content sources."""
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QFormLayout,
@@ -8,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QFormLayo
                                QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
 
-from .. import autostart, config
+from .. import autostart, config, platform
 from ..i18n import set_language, t
 from ..version import __version__
 from .dialogs import Dialog
@@ -35,10 +39,9 @@ PANEL_ITEMS = (
     ("show_approvals", "Approvazioni"),
 )
 
-# Features that only arrive in B4-B5: visible but disabled until then.
+# Features that only arrive in B5: visible but disabled until then.
 PENDING_KEYS = {
-    "show_quotas", "show_calendar_events", "calendar_ics",
-    "max_calendar_rows", "show_approvals", "command_hotkey", "record_fps",
+    "command_hotkey", "record_fps",
 }
 
 AUTO_HIDE = (
@@ -103,9 +106,10 @@ def _form(box: QGroupBox) -> QFormLayout:
 class SettingsDialog(Dialog):
     saved = Signal(dict)
 
-    def __init__(self, cfg: dict, parent: QWidget | None = None):
+    def __init__(self, cfg: dict, parent: QWidget | None = None, hub=None):
         super().__init__(t("Impostazioni"), parent)
         self.cfg = cfg
+        self.hub = hub
         self._saved = False
         width, height, min_width = 620, 700, 560
         screen = QGuiApplication.primaryScreen()
@@ -142,13 +146,14 @@ class SettingsDialog(Dialog):
         body.addWidget(self._panel(cfg))
         body.addWidget(self._behaviour(cfg))
         body.addWidget(self._content(cfg))
+        body.addWidget(self._approvals(cfg))
         body.addWidget(self._startup())
         body.addWidget(self._updates(cfg))
         body.addStretch(1)
 
         footer = QHBoxLayout()
-        note = QLabel(t("Tema e lingua si applicano subito; gli altri valori, "
-                        "comprese le voci dei provider, al riavvio. Le voci "
+        note = QLabel(t("Tema e lingua si applicano subito; quote, calendario "
+                        "e approvazioni richiedono il riavvio. Le voci "
                         "disattivate arrivano con i prossimi aggiornamenti."))
         note.setProperty("muted", True)
         note.setWordWrap(True)
@@ -228,10 +233,10 @@ class SettingsDialog(Dialog):
                                 config.DEFAULT_CONFIG["hotzone_px"])
         form.addRow(t("Altezza hotzone"), self.hotzone_px)
 
-        self.max_calendar_rows = _pending(_spin(
+        self.max_calendar_rows = _spin(
             1, 6, cfg.get("max_calendar_rows", 3),
-            default=config.DEFAULT_CONFIG["max_calendar_rows"]))
-        form.addRow(_suffix(t("Righe calendario")), self.max_calendar_rows)
+            default=config.DEFAULT_CONFIG["max_calendar_rows"])
+        form.addRow(t("Righe calendario"), self.max_calendar_rows)
 
         self.notification_rows = _spin(
             5, 100, cfg.get("notification_rows", 30),
@@ -264,10 +269,10 @@ class SettingsDialog(Dialog):
         self.weather_city_edit.setPlaceholderText(t("Città (vuoto = automatico)"))
         form.addRow(t("Città meteo"), self.weather_city_edit)
 
-        self.calendar_ics_edit = _pending(QLineEdit(str(cfg.get("calendar_ics") or "")))
+        self.calendar_ics_edit = QLineEdit(str(cfg.get("calendar_ics") or ""))
         self.calendar_ics_edit.setPlaceholderText(t("file .ics o URL https://"))
         self.calendar_ics_edit.setProperty("path", True)
-        form.addRow(_suffix(t("Calendario ICS")), self.calendar_ics_edit)
+        form.addRow(t("Calendario ICS"), self.calendar_ics_edit)
 
         self.command_hotkey_edit = _pending(QLineEdit(
             str(cfg.get("command_hotkey") or config.DEFAULT_CONFIG["command_hotkey"])
@@ -284,6 +289,99 @@ class SettingsDialog(Dialog):
         _select(self.record_fps_combo, record_fps)
         form.addRow(_suffix(t("FPS registrazione")), self.record_fps_combo)
         return box
+
+    def _approvals(self, cfg: dict) -> QGroupBox:
+        box = QGroupBox(t("Approvazioni"))
+        form = _form(box)
+
+        self.approvals_port = _spin(
+            1, 65535, cfg.get("approvals_port", 8766),
+            default=config.DEFAULT_CONFIG["approvals_port"])
+        form.addRow(t("Porta approvazioni"), self.approvals_port)
+
+        self.approvals_timeout = _spin(
+            30, 55, cfg.get("approvals_timeout_s", 45), " s", default=45)
+        form.addRow(t("Timeout approvazioni"), self.approvals_timeout)
+        timeout_note = QLabel(t("Il timeout effettivo \u00e8 al massimo ~49 s: "
+                                "il client interrompe prima."))
+        timeout_note.setProperty("muted", True)
+        timeout_note.setWordWrap(True)
+        form.addRow(timeout_note)
+
+        note = QLabel(t("Le approvazioni ascoltano solo 127.0.0.1; "
+                        "il token resta locale."))
+        note.setProperty("muted", True)
+        note.setWordWrap(True)
+        form.addRow(note)
+
+        restart_note = QLabel(t("Le modifiche a porta e timeout delle "
+                                "approvazioni richiedono il riavvio."))
+        restart_note.setProperty("muted", True)
+        restart_note.setWordWrap(True)
+        form.addRow(restart_note)
+
+        frozen = bool(getattr(sys, "frozen", False))
+        server_error = str(getattr(self.hub, "approvals_error", "") or "")
+        self.hook_button = QPushButton(t("Hook Claude Code"))
+        self.hook_button.clicked.connect(self._install_hook)
+        self.hook_button.setEnabled(not frozen)
+        form.addRow(self.hook_button)
+        if frozen:
+            frozen_note = QLabel(t(
+                "L'installazione dell'hook non \u00e8 disponibile nella build "
+                "pacchettizzata."))
+            frozen_note.setProperty("muted", True)
+            frozen_note.setWordWrap(True)
+            form.addRow(frozen_note)
+        elif server_error:
+            error_note = QLabel(f"{t('Approvazioni non disponibili')}: {server_error}")
+            error_note.setProperty("muted", True)
+            error_note.setWordWrap(True)
+            form.addRow(error_note)
+        else:
+            claude_dir = Path(os.path.expanduser(
+                os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
+            install_note = QLabel(t(
+                "Riavvia Claude Code dopo l'installazione. File: {path}").format(
+                    path=claude_dir / "settings.json"))
+            install_note.setProperty("muted", True)
+            install_note.setWordWrap(True)
+            form.addRow(install_note)
+
+        plugin_note = QLabel(t(
+            "Il plugin OpenCode \u00e8 solo per la V1; OpenCode 2.x non "
+            "\u00e8 supportato."))
+        plugin_note.setProperty("muted", True)
+        plugin_note.setWordWrap(True)
+        form.addRow(plugin_note)
+
+        self.scripts_button = QPushButton(t("Apri cartella script"))
+        self.scripts_button.clicked.connect(
+            lambda: platform.open_path(str(config.SCRIPTS_DIR)))
+        form.addRow(self.scripts_button)
+        return box
+
+    def _install_hook(self) -> None:
+        if self.hub is None:
+            QMessageBox.warning(self, t("Hook Claude Code"),
+                                t("Approvazioni non disponibili"))
+            return
+        answer = QMessageBox.question(
+            self, t("Hook Claude Code"),
+            t("Scrive ~/.claude/settings.json con backup. Continuare?"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            ok, message = self.hub.install_claude_hook()
+        except Exception as exc:
+            ok, message = False, str(exc)
+        if ok:
+            QMessageBox.information(self, t("Hook Claude Code"), message)
+        else:
+            QMessageBox.warning(self, t("Hook Claude Code"), message)
 
     def _startup(self) -> QGroupBox:
         box = QGroupBox(t("Avvio"))
@@ -346,6 +444,11 @@ class SettingsDialog(Dialog):
         ):
             cfg[key] = _int(box.value(), config.DEFAULT_CONFIG[key])
         cfg["record_fps"] = _int(self.record_fps_combo.currentData(), 30)
+        cfg["approvals_port"] = _int(
+            self.approvals_port.value(), config.DEFAULT_CONFIG["approvals_port"])
+        cfg["approvals_timeout_s"] = _int(
+            self.approvals_timeout.value(),
+            config.DEFAULT_CONFIG["approvals_timeout_s"])
 
         desired = bool(self.autostart_check.isChecked())
         if desired != self._autostart_initial:

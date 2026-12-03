@@ -61,7 +61,7 @@ THEMES: dict[str, dict[str, QColor]] = {
         "TRACK": QColor(27, 27, 31, 30),
         "ROW_HOVER": QColor(27, 27, 31, 18),
         "ACCENT": QColor(154, 95, 20),
-        "GREEN": QColor(31, 138, 91),
+        "GREEN": QColor(24, 118, 76),
         "RED": QColor(199, 48, 52),
         "ACCENT_MUSIC": QColor(154, 95, 20),
         "ACCENT_DOWNLOAD": QColor(154, 95, 20),

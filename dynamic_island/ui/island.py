@@ -105,6 +105,7 @@ class Island(QWidget):
         self._notification: dict | None = None
         self._notif_start = 0.0
         self._notif_dur = 3.0
+        self._approvals_dialog = None
 
         self._map_view = False
         self._map_source = ""
@@ -141,6 +142,7 @@ class Island(QWidget):
 
         self._inside_press = False
         self._dialog_open = False
+        self._dialog_depth = 0
         self._mouse_down = self._mouse_buttons_down()
         self._outside_timer = QTimer(self)
         self._outside_timer.setInterval(40)
@@ -159,6 +161,7 @@ class Island(QWidget):
 
         self.hub.changed.connect(self._sync)
         self.hub.notify.connect(self.show_notification)
+        self.hub.approval_requested.connect(self._on_approval_requested)
         self._sync()
         self._snap_geometry()
         self._update_input_mask(*self._rects())
@@ -442,38 +445,59 @@ class Island(QWidget):
         max_dl = int(self.cfg.get("max_download_rows", 2))
         max_ag = int(self.cfg.get("max_agent_rows", 2))
         max_bt = int(self.cfg.get("max_bluetooth_rows", 2))
+        try:
+            max_files = max(0, int(self.cfg.get("max_file_rows", 4)))
+        except (TypeError, ValueError):
+            max_files = 4
+        try:
+            max_events = max(0, int(self.cfg.get("max_calendar_rows", 3)))
+        except (TypeError, ValueError):
+            max_events = 3
+        events = [e for e in (getattr(self.hub, "calendar", None) or [])
+                  if isinstance(e, dict)][:max_events]
+        quotas = [q for q in (getattr(self.hub, "quotas", None) or [])
+                  if isinstance(q, dict)][:6] if self.cfg.get("show_quotas", True) else []
+        quota_rows = len(quotas)
+        files = self.hub.files
 
-        def col_clock():
+        def col_clock(file_rows, event_rows, extras):
             rows: list[tuple] = []
             y = top
             rows.append(("clock", y, 40.0, None))
             y += 40.0
-            rows.append(("date", y, 18.0, None))
-            y += 18.0 + 10.0
+            if extras["date"]:
+                rows.append(("date", y, 18.0, None))
+                y += 18.0 + 10.0
             cal_h = 16.0 + 14.0 + self._calendar_rows() * 22.0 + 4.0
             rows.append(("calendar", y, cal_h, None))
             y += cal_h + 4.0
-            if self.cfg.get("show_weather", True):
+            if getattr(self.hub, "calendar_error", None):
+                rows.append(("calendar_error", y, 16.0, None))
+                y += 16.0 + 4.0
+            if event_rows:
+                shown = events[:event_rows]
+                rows.append(("calendar_events", y, len(shown) * 20.0, shown))
+                y += len(shown) * 20.0 + 4.0
+            if extras["weather"] and self.cfg.get("show_weather", True):
                 rows.append(("weather", y, 34.0, None))
                 y += 34.0 + 4.0
-            rows.append(("uptime", y, 16.0, None))
-            y += 16.0
+            if extras["uptime"]:
+                rows.append(("uptime", y, 16.0, None))
+                y += 16.0
             links = ["map:open"]
             if self.cfg.get("show_clipboard", False):
                 links.append("clipboard:open")
             if self.cfg.get("show_timers", True):
                 links.append("timers:open")
-            if links:
+            if extras["links"] and links:
                 rows.append(("links", y, 22.0, links))
                 y += 22.0 + 4.0
-            files = self.hub.files
-            if files:
+            if file_rows and files:
                 y += 14.0
                 rows.append(("file_header", y, 24.0, len(files)))
                 y += 24.0
-                n = min(len(files), int(self.cfg.get("max_file_rows", 4)))
-                rows.append(("file_rows", y, n * 40.0, files[:n]))
-                y += n * 40.0
+                rows.append(("file_rows", y, file_rows * 40.0, files[:file_rows]))
+                y += file_rows * 40.0
             return 252.0, rows
 
         def col_media():
@@ -518,7 +542,7 @@ class Island(QWidget):
                 rows.append(("sys_battery", y, 22.0, battery))
                 y += 22.0
             usage = self.hub.opencode_usage
-            if usage:
+            if usage and not quota_rows:
                 oc_rows, oc_plan = self._opencode_rows(usage)
                 if oc_rows:
                     if y > top:
@@ -527,6 +551,18 @@ class Island(QWidget):
                     y += 24.0
                     rows.append(("oc_rows", y, len(oc_rows) * 26.0, oc_rows))
                     y += len(oc_rows) * 26.0
+            if quota_rows:
+                if y > top:
+                    y += gap
+                rows.append(("qa_header", y, 24.0, quota_rows))
+                y += 24.0
+                rows.append(("qa_rows", y, quota_rows * 26.0, quotas[:quota_rows]))
+                y += quota_rows * 26.0
+            if self.cfg.get("show_approvals", True):
+                if y > top:
+                    y += gap
+                rows.append(("approvals_link", y, 22.0, self.hub.approvals_count()))
+                y += 22.0
             bt = self.hub.bluetooth
             if bt:
                 if y > top:
@@ -557,30 +593,56 @@ class Island(QWidget):
             rows.append(("proc_footer", y + 6.0, 16.0, None))
             return 320.0, rows
 
-        columns = [col_clock()]
-        middle = col_media()
-        if middle[1]:
-            columns.append(middle)
-        right = col_system()
-        if right[1]:
-            columns.append(right)
-        processes = col_processes()
-        if processes[1]:
-            columns.append(processes)
+        def build(file_rows, event_rows, extras):
+            columns = [col_clock(file_rows, event_rows, extras)]
+            middle = col_media()
+            if middle[1]:
+                columns.append(middle)
+            right = col_system()
+            if right[1]:
+                columns.append(right)
+            processes = col_processes()
+            if processes[1]:
+                columns.append(processes)
 
-        blocks: list[tuple] = []
-        x = pad
-        max_y = top
-        for width, rows in columns:
-            for kind, y, height, data in rows:
-                if data is None:
-                    blocks.append((kind, QRectF(x, y, width, height)))
-                else:
-                    blocks.append((kind, QRectF(x, y, width, height), data))
-                max_y = max(max_y, y + height)
-            x += width + gap
-        total_w = x - gap + pad
-        return blocks, max_y + 16.0, total_w
+            blocks: list[tuple] = []
+            x = pad
+            max_y = top
+            for width, rows in columns:
+                for kind, y, height, data in rows:
+                    if data is None:
+                        blocks.append((kind, QRectF(x, y, width, height)))
+                    else:
+                        blocks.append((kind, QRectF(x, y, width, height), data))
+                    max_y = max(max_y, y + height)
+                x += width + gap
+            return blocks, max_y + 16.0, x - gap + pad
+
+        # Worst case (6 calendar weeks, events, weather, links, files) must fit
+        # MAX_CARD_H: trim file rows, then events, then optional rows.
+        extras = {"date": True, "weather": True, "uptime": True, "links": True}
+        file_rows = min(len(files), max_files)
+        event_rows = len(events)
+        while True:
+            blocks, height, width = build(file_rows, event_rows, extras)
+            if height <= MAX_CARD_H:
+                return blocks, height, width
+            if file_rows > 0:
+                file_rows -= 1
+            elif event_rows > 0:
+                event_rows -= 1
+            elif extras["uptime"]:
+                extras["uptime"] = False
+            elif extras["weather"]:
+                extras["weather"] = False
+            elif extras["links"]:
+                extras["links"] = False
+            elif extras["date"]:
+                extras["date"] = False
+            elif quota_rows > 0:
+                quota_rows -= 1
+            else:
+                return blocks, height, width
 
     def _layout_map(self):
         pad = 28.0
@@ -1000,6 +1062,8 @@ class Island(QWidget):
                          muted=bool(n.get("muted")))
         elif kind == "notification":
             icons.bell(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
+        elif kind == "approval":
+            icons.bell(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.5)
         elif kind == "error":
             icons.close(p, icon_rect.adjusted(11, 11, -11, -11), accent, 1.6)
         else:
@@ -1112,6 +1176,10 @@ class Island(QWidget):
                 self._paint_date(p, block[1])
             elif kind == "calendar":
                 self._paint_calendar(p, block[1])
+            elif kind == "calendar_error":
+                self._paint_calendar_error(p, block[1])
+            elif kind == "calendar_events":
+                self._paint_calendar_events(p, block[1], block[2], origin, mouse)
             elif kind == "uptime":
                 self._paint_uptime(p, block[1])
             elif kind == "links":
@@ -1142,6 +1210,16 @@ class Island(QWidget):
                 self._paint_header_value(p, block[1], t("OpenCode"), block[2])
             elif kind == "oc_rows":
                 self._paint_opencode_rows(p, block[1], block[2])
+            elif kind == "qa_header":
+                self._paint_header_value(p, block[1], t("Quote AI"), str(block[2]))
+            elif kind == "qa_rows":
+                self._paint_quota_rows(p, block[1], block[2])
+            elif kind == "approvals_link":
+                if getattr(self.hub, "approvals_error", None):
+                    label = t("Approvazioni non disponibili")
+                else:
+                    label = f"{t('Approvazioni')} \u00b7 {block[2]}"
+                self._paint_link(p, block[1], origin, mouse, label, "approvals:open")
             elif kind == "sys_header":
                 self._paint_header_value(p, block[1], t("Sistema"), block[2])
             elif kind == "sys_cells":
@@ -1196,6 +1274,79 @@ class Island(QWidget):
                 weight = 400
             self._text(p, cell, str(day), self._f(10, weight), color,
                        align=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_calendar_error(self, p: QPainter, rect: QRectF) -> None:
+        error = getattr(self.hub, "calendar_error", None)
+        if not error:
+            return
+        self._text(p, rect, t(str(error)), self._f(9.5), theme.ACCENT, elide=True)
+
+    def _calendar_day_stamp(self, moment: datetime.datetime, today) -> str:
+        delta = (moment.date() - today).days
+        if delta == 0:
+            return t("Oggi")
+        if delta == 1:
+            return t("Domani")
+        return f"{day_name(moment.weekday())[:3]} {moment.day}"
+
+    def _calendar_stamp(self, item: dict) -> str:
+        try:
+            start = float(item.get("start") or 0.0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if start <= 0:
+            return t("Tutto il giorno") if item.get("all_day") else ""
+        try:
+            moment = datetime.datetime.fromtimestamp(start)
+        except (OSError, OverflowError, ValueError):
+            return ""
+        today = datetime.datetime.now().date()
+        if item.get("all_day"):
+            try:
+                end = float(item.get("end") or 0.0)
+                end_date = datetime.datetime.fromtimestamp(end).date()
+            except (OSError, OverflowError, TypeError, ValueError):
+                end_date = moment.date()
+            if moment.date() < today < end_date:
+                prefix = t("In corso")
+            elif moment.date() == today:
+                prefix = t("Oggi")
+            else:
+                prefix = self._calendar_day_stamp(moment, today)
+            return f"{prefix} \u00b7 {t('Tutto il giorno')}"
+        clock = moment.strftime("%H:%M")
+        if moment.date() == today:
+            return clock
+        return f"{self._calendar_day_stamp(moment, today)} {clock}"
+
+    def _paint_calendar_events(self, p: QPainter, rect: QRectF, items: list[dict],
+                               origin: QPointF, mouse: QPointF) -> None:
+        for index, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + index * 20.0, rect.width(), 20.0)
+            join = str(item.get("join_url") or "")
+            if join and row.contains(mouse):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.ROW_HOVER)
+                p.drawRoundedRect(row.adjusted(-6.0, 0.0, 6.0, 0.0), 6.0, 6.0)
+            stamp = self._calendar_stamp(item)
+            stamp_font = self._f(9.5 if item.get("all_day") else 10, 500)
+            stamp_w = min(row.width() * 0.62,
+                          self._metrics_for(stamp_font).horizontalAdvance(stamp) + 6.0)
+            right_w = 16.0 if join else 0.0
+            self._text(p, QRectF(row.left(), row.top(), stamp_w, row.height()),
+                       stamp, stamp_font, theme.TEXT3,
+                       elide=True)
+            self._text(p, QRectF(row.left() + stamp_w + 4.0, row.top(),
+                                 max(10.0, row.width() - stamp_w - 4.0 - right_w),
+                                 row.height()),
+                       str(item.get("title") or ""), self._f(10), theme.TEXT2,
+                       elide=True)
+            if join:
+                self._text(p, QRectF(row.right() - 14.0, row.top(), 14.0, row.height()),
+                           "\u2197", self._f(10, 500), theme.ACCENT,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self._row_hits.append((row.translated(origin),
+                                       f"calendar_join:{item.get('id') or ''}"))
 
     def _paint_uptime(self, p: QPainter, rect: QRectF) -> None:
         info = self.hub.system or {}
@@ -1985,6 +2136,65 @@ class Island(QWidget):
                        theme.RED if pct >= 90.0 else theme.TEXT,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
+    def _quota_reset_label(self, value) -> str:
+        try:
+            reset_at = float(value)
+        except (TypeError, ValueError):
+            return ""
+        if reset_at <= 0:
+            return ""
+        try:
+            moment = datetime.datetime.fromtimestamp(reset_at)
+        except (OSError, OverflowError, ValueError):
+            return ""
+        today = datetime.datetime.now().date()
+        clock = moment.strftime("%H:%M")
+        if moment.date() == today:
+            return f"{t('reset')} {clock}"
+        return f"{t('reset')} {moment.day}/{moment.month} {clock}"
+
+    def _paint_quota_rows(self, p: QPainter, rect: QRectF, items: list[dict]) -> None:
+        colors = {"ok": theme.GREEN, "warn": theme.ACCENT, "crit": theme.RED}
+        for index, item in enumerate(items):
+            row = QRectF(rect.left(), rect.top() + index * 26.0, rect.width(), 26.0)
+            tone = item.get("tone") if item.get("tone") in colors else "ok"
+            color = colors[tone]
+            provider = str(item.get("provider") or "")
+            label = str(item.get("label") or "")
+            name = f"{provider} \u00b7 {label}".strip(" \u00b7")
+            self._text(p, QRectF(row.left(), row.top(), max(10.0, row.width() - 56.0), 13.0),
+                       name, self._f(10, 500), theme.TEXT2, elide=True)
+            try:
+                pct = float(item.get("percent")) if item.get("percent") is not None else None
+            except (TypeError, ValueError):
+                pct = None
+            detail = str(item.get("detail") or "")
+            reset = self._quota_reset_label(item.get("reset_at"))
+            reset_w = 112.0 if reset else 0.0
+            detail_rect = QRectF(row.left(), row.top() + 11.0,
+                                 max(10.0, row.width() - reset_w), 12.0)
+            if pct is not None:
+                pct = max(0.0, min(100.0, pct))
+                self._text(p, QRectF(row.right() - 48.0, row.top(), 48.0, 13.0),
+                           f"{pct:.0f}%", self._f(10, 600), color,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._text(p, detail_rect, detail, self._f(10), theme.TEXT3, elide=True)
+            if reset:
+                self._text(p, QRectF(row.right() - reset_w, row.top() + 11.0,
+                                     reset_w, 12.0),
+                           reset, self._f(10), theme.TEXT3, elide=True,
+                           align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if pct is not None:
+                bar = QRectF(row.left(), row.top() + 24.0, row.width(), 2.0)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(theme.TRACK)
+                p.drawRoundedRect(bar, 1.0, 1.0)
+                if pct > 0.0:
+                    p.setBrush(color)
+                    p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                             max(2.0, bar.width() * pct / 100.0), 2.0),
+                                      1.0, 1.0)
+
     def _paint_system_cells(self, p: QPainter, rect: QRectF, info: dict) -> None:
         gap = 10.0
         cell_w = max(40.0, (rect.width() - 2.0 * gap) / 3.0)
@@ -2508,6 +2718,16 @@ class Island(QWidget):
         if action == "timers:open":
             self.open_timers()
             return
+        if action == "approvals:open":
+            self.open_approvals()
+            return
+        if action.startswith("calendar_join:"):
+            request_id = action[14:]
+            item = next((e for e in (getattr(self.hub, "calendar", None) or [])
+                         if str(e.get("id")) == request_id), None)
+            if item is not None:
+                self.hub.calendar_join(item)
+            return
         if action == "map:close":
             self._map_view = False
             self.update()
@@ -2576,20 +2796,34 @@ class Island(QWidget):
             menu.addAction(t("Timer\u2026")).triggered.connect(self.open_timers)
         if self.cfg.get("show_notifications", True):
             menu.addAction(t("Notifiche\u2026")).triggered.connect(self.open_notifications)
+        if self.cfg.get("show_approvals", True):
+            count = self.hub.approvals_count()
+            label = (f"{t('Approvazioni')} ({count})\u2026" if count
+                     else t("Approvazioni\u2026"))
+            menu.addAction(label).triggered.connect(
+                lambda: self.open_approvals())
         menu.addSeparator()
         quit_action = menu.addAction(t("Esci"))
         quit_action.triggered.connect(QApplication.quit)
         menu.exec(event.globalPos())
 
+    def _dialog_enter(self) -> None:
+        self._dialog_depth += 1
+        self._dialog_open = True
+
+    def _dialog_leave(self) -> None:
+        self._dialog_depth = max(0, self._dialog_depth - 1)
+        self._dialog_open = self._dialog_depth > 0
+
     def open_clipboard(self) -> None:
         from .clipboard import ClipboardDialog
 
         self._cancel_auto_hide()
-        self._dialog_open = True
+        self._dialog_enter()
         try:
             ClipboardDialog(self.hub, self).exec()
         finally:
-            self._dialog_open = False
+            self._dialog_leave()
             self._inside_press = False
             self._last_touch = time.monotonic()
 
@@ -2597,11 +2831,11 @@ class Island(QWidget):
         from .timers import TimersDialog
 
         self._cancel_auto_hide()
-        self._dialog_open = True
+        self._dialog_enter()
         try:
             TimersDialog(self.hub, self).exec()
         finally:
-            self._dialog_open = False
+            self._dialog_leave()
             self._inside_press = False
             self._last_touch = time.monotonic()
 
@@ -2609,22 +2843,56 @@ class Island(QWidget):
         from .notifications import NotificationsDialog
 
         self._cancel_auto_hide()
-        self._dialog_open = True
+        self._dialog_enter()
         try:
             NotificationsDialog(self.hub, self).exec()
         finally:
-            self._dialog_open = False
+            self._dialog_leave()
             self._inside_press = False
             self._last_touch = time.monotonic()
 
+    def open_approvals(self, activate: bool = True) -> None:
+        from .approvals import ApprovalsDialog
+
+        self._cancel_auto_hide()
+        dialog = self._approvals_dialog
+        created = dialog is None or not dialog.isVisible()
+        if created:
+            dialog = ApprovalsDialog(self.hub, self)
+            self._approvals_dialog = dialog
+            dialog.destroyed.connect(
+                lambda *_args, closed=dialog: self._forget_approvals(closed))
+            dialog.finished.connect(
+                lambda *_args, closed=dialog: self._forget_approvals(closed))
+            if self._focus_mode:
+                dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            dialog.show()
+            self._dialog_enter()
+            if activate and not self._focus_mode:
+                dialog.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+                dialog.raise_()
+                dialog.activateWindow()
+        self._last_touch = time.monotonic()
+
+    def _forget_approvals(self, dialog) -> None:
+        if self._approvals_dialog is dialog:
+            self._approvals_dialog = None
+            self._dialog_leave()
+            self._inside_press = False
+            self._last_touch = time.monotonic()
+
+    def _on_approval_requested(self) -> None:
+        if self.cfg.get("show_approvals", True):
+            self.open_approvals(activate=not self._focus_mode)
+
     def add_files_dialog(self) -> None:
-        self._dialog_open = True
+        self._dialog_enter()
         try:
             paths, _filter = QFileDialog.getOpenFileNames(
                 None, t("Aggiungi file"), os.path.expanduser("~"), t("Tutti i file (*)")
             )
         finally:
-            self._dialog_open = False
+            self._dialog_leave()
             self._inside_press = False
         if not paths:
             return

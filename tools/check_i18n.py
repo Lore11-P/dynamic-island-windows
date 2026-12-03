@@ -14,6 +14,9 @@ SOURCES = (
     "dynamic_island/ui/island.py",
     "dynamic_island/providers/hub.py",
     "dynamic_island/providers/weather.py",
+    "dynamic_island/providers/quotas.py",
+    "dynamic_island/providers/calendar.py",
+    "dynamic_island/ui/approvals.py",
     "dynamic_island/ui/wheel.py",
     "dynamic_island/ui/settings.py",
     "dynamic_island/app.py",
@@ -71,6 +74,9 @@ def check_english() -> None:
     for key in (
         "Parz. nuvoloso", "Pioggia", "Download completato", "in pausa",
         "scegli formato", "Documento", "Svuota file",
+        "piano {plan}", "contesto", "token oggi", "token sessione",
+        "token di contesto", "usati", "Senza titolo", "Calendario",
+        "Calendario non disponibile", "In corso", "server non attivo",
     ) + TRAY_KEYS:
         assert i18n.t(key) != key, f"missing translation: {key!r}"
 
