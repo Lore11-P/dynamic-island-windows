@@ -65,7 +65,7 @@ DEFAULT_CONFIG = {
     "max_calendar_rows": 3,
     "show_approvals": True,
     "approvals_port": 8766,
-    "approvals_timeout_s": 240,
+    "approvals_timeout_s": 55,
     "auto_update_check": True,
     "update_check_hours": 12,
     "command_hotkey": "ctrl+alt+space",

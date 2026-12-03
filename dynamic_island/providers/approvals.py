@@ -223,9 +223,9 @@ class ApprovalProvider(QObject):
             port = PORT
         self._port = port if 0 <= port <= 65535 else PORT
         try:
-            timeout = float(cfg.get("approvals_timeout_s", 240))
+            timeout = float(cfg.get("approvals_timeout_s", 55))
         except (TypeError, ValueError):
-            timeout = 240.0
+            timeout = 55.0
         self._timeout = max(0.05, min(MAX_TIMEOUT_S, timeout))
         self._token = secrets.token_urlsafe(24)
         self._token_path = config.DATA_DIR / "approvals.token"
