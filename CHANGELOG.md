@@ -28,15 +28,94 @@
 - **Subagenti** — cliccando la sezione Agenti o la stazione Agenti si apre
   l'elenco dei subagenti con stato e attività corrente: sessioni figlie e ultimo
   tool per OpenCode, chiamate Task/spawn per Claude Code e Codex.
+- **Impostazioni GUI** — finestra con Aspetto, Pannello, Comportamento, Contenuti,
+  Approvazioni, Avvio e Aggiornamenti; temi Notte/Chiaro/Vetro e lingua
+  italiano/inglese.
+- **Aggiornamenti e installer** — controllo delle release GitHub, download HTTPS
+  con verifica SHA-256, Mark-of-the-Web e avviso per installer non firmato; build
+  PyInstaller e installer per-utente Inno Setup in `packaging/build.ps1`.
+- **Appunti** — cronologia opt-in di testo, immagini e file, con ricerca, pin,
+  eliminazione e svuotamento dei non fissati; i gestori di password sono esclusi.
+- **Timer** — countdown con preset e minuti personalizzati, Pomodoro 25/5,
+  cronometro, massimo 4 attivi, persistenza e notifica/beep alla fine.
+- **Testi sincronizzati** — riga corrente del brano da LRCLIB, con cache locale
+  delle ultime 100 tracce.
+- **Batteria e volume** — percentuale e stato di carica; HUD del volume master.
+  La luminosità non è disponibile.
+- **Notifiche Windows** — cronologia in sola lettura dal database locale, toast
+  per le nuove notifiche e apertura dell'app.
+- **Approvazioni agenti** — server locale su `127.0.0.1`, Consenti/Nega/Nega
+  tutte, dettagli e `cwd`; hook Claude Code installabile con backup e plugin
+  OpenCode V1 manuale.
+- **Quote AI** — Codex, Claude e Cursor dai dati locali, più i limiti OpenCode.
+- **Eventi calendario** — prossimi eventi da file `.ics` o URL, ricorrenze
+  giornaliere/settimanali semplici e link di partecipazione.
+- **Screenshot, OCR e registrazione** — PNG dello schermo, OCR Windows.Media.Ocr
+  con copia opzionale, registrazione ffmpeg solo video con cap 2 GiB.
+- **Telefono** — pagina LAN con QR, token e TTL di 10 minuti, upload e download
+  dalla shelf.
+- **Barra comandi e hotkey** — barra filtrabile e scorciatoia globale
+  `Ctrl+Alt+Space` su Windows.
 
-### Minor changes
+### Changed
 
 - **Licenza MIT** — aggiunto `LICENSE` e aggiornata la sezione Licenza del README.
-- **Sicurezza** — il bridge dei download accetta solo richieste JSON da
-  estensioni Chrome/Edge/Brave, non più da qualsiasi pagina web; l'helper della
-  temperatura CPU viene installato in `%ProgramData%` con permessi di sola
-  lettura per l'utente, non eseguito dalla cartella del progetto.
-- **Modalità concentrazione** — l'isola non compare più mentre la modalità è
-  attiva: niente hover, niente notifiche, niente comparsa dalla zona in alto.
-  Si riattiva solo dal menu della tray e lo stato resta attivo anche dopo un
-  riavvio dell'app.
+- **Tema e lingua** — tema predefinito Notte e lingua predefinita italiano; il
+  tema si applica subito, la lingua completamente al riavvio.
+- **Pannello** — nuove righe per eventi calendario, quote, batteria, testi e link
+  Appunti/Timer/Approvazioni; le colonne vuote restano nascoste.
+- **Configurazione** — nuove chiavi per notifiche, appunti, timer, testi, batteria,
+  volume, quote, calendario, approvazioni, aggiornamenti, hotkey, registrazione e
+  OCR.
+- **Tray** — nuove voci Screenshot, Registra/Ferma, Telefono…, Comandi…, Notifiche…,
+  Appunti…, Timer…, Approvazioni…, Impostazioni…, Controlla aggiornamenti…; Mappa
+  del lavoro spostata nel gruppo principale.
+- **Modalità concentrazione** — l'isola resta nascosta e le approvazioni si aprono
+  senza rubare il focus.
+- **Provider** — la maggior parte delle voci del pannello richiede il riavvio;
+  porta e timeout delle approvazioni richiedono il riavvio.
+- **Build** — versione 1.0.0 in `version.py`, output
+  `dist\DynamicIsland\DynamicIsland.exe` e `dist\DynamicIsland-1.0.0-setup.exe`.
+
+### Security
+
+- **Appunti** — l'esclusione resta agganciata al numero di sequenza: un contenuto
+  marcato come privato o copiato da un gestore di password non viene salvato
+  nemmeno dopo che il focus è cambiato; se gli appunti sono occupati si riprova.
+- **Aggiornamenti** — download solo HTTPS dagli host GitHub, controllo di redirect,
+  dimensione, Content-Type e SHA-256; Mark-of-the-Web; nessuna installazione
+  silenziosa.
+- **Approvazioni** — dettagli completi e `cwd` nel dialogo, token obbligatorio,
+  Host/Origin validati, body massimo 64 KiB, coda massima 5, timeout massimo 300 s;
+  l'hook Claude Code usa `onFailure: continue` per non bloccare il prompt normale.
+- **Telefono** — token nel percorso con confronto constant-time, TTL e watchdog,
+  upload atomico con nome sanificato, rifiuto di symlink/junction, `Content-Length`
+  obbligatorio, CSP e header difensivi, nessun log di client o nomi file.
+- **Screenshot/OCR** — il testo OCR non sovrascrive gli appunti senza `ocr_copy`;
+  un risultato OCR vecchio non vince su quello nuovo; limiti 64 MB/32 MP.
+- **Registrazione** — Job Object `KILL_ON_JOB_CLOSE` per fermare ffmpeg se l'app
+  termina; i file parziali vengono eliminati.
+- **Hotkey** — la nuova scorciatoia viene registrata prima di rilasciare la
+  vecchia; se fallisce resta attiva la precedente.
+
+### Fixed
+
+- **Appunti** — cronologia duplicata, immagini orfane, svuotamento ripetuto e
+  cattura di contenuti esclusi.
+- **Aggiornamenti** — body troncato, dimensione errata, digest errato, redirect
+  fuori da GitHub, ordinamento prerelease e nome file non sicuro.
+- **Approvazioni** — porta occupata, coda piena, timeout, richieste scadute e
+  dialogo in modalità concentrazione.
+- **Telefono** — sessioni scadute, upload interrotti, nomi duplicati, path
+  traversal, symlink/junction e flood di connessioni.
+- **Registrazione** — stop pulito, file vuoto/parziale e ffmpeg chiuso prima del
+  previsto.
+- **Timer** — timer scaduti mentre l'app era chiusa, pausa/ripresa e limite di 4
+  attivi.
+- **Testi** — risultato di una traccia precedente scartato dopo un cambio brano.
+- **Notifiche** — la cronologia iniziale non genera toast; le nuove vengono
+  confrontate con l'ultima vista.
+- **Volume** — HUD limitato a una notifica ogni 500 ms e recupero dell'endpoint
+  dopo un cambio di dispositivo.
+- **Finestra** — lo screenshot nasconde l'isola e la ripristina; registrazione e
+  OCR non bloccano la GUI.
