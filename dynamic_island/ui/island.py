@@ -9,8 +9,8 @@ import os
 import subprocess
 import time
 
-from PySide6.QtCore import (QEasingCurve, QMimeData, QPoint, QPointF, QPropertyAnimation,
-                            QRectF, Qt, QTimer, QUrl, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QPoint, QPointF,
+                            QPropertyAnimation, QRectF, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetrics, QCursor,
                            QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QRegion)
@@ -2571,6 +2571,13 @@ class Island(QWidget):
         super().showEvent(event)
         if self._recordwall_view:
             QTimer.singleShot(0, self._raise_recordwall)
+
+    def event(self, event):
+        if (event.type() == QEvent.Type.WindowDeactivate
+                and self._recordwall_view
+                and QApplication.activePopupWidget() is None):
+            self._dismiss_outside()
+        return super().event(event)
 
     def _raise_recordwall(self) -> None:
         if not self._recordwall_view:
