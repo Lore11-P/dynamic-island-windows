@@ -48,6 +48,7 @@ DEFAULT_COMMANDS = (
     ("screenshot", "Screenshot", "Cattura lo schermo"),
     ("record", "Registra schermo", "Avvia o ferma la registrazione"),
     ("phone", "Telefono", "Trasferisci file dal telefono"),
+    ("recordwall", "Record Wall", "Muro dei dischi Navidrome"),
 )
 
 

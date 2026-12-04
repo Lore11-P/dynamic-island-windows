@@ -1,0 +1,13 @@
+{
+  "name": "dynamic-island-approvals",
+  "version": "0.1.0",
+  "description": "Approve OpenCode V2 permission prompts from the Dynamic Island.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}

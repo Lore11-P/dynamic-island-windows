@@ -4,6 +4,26 @@
 
 ### Added
 
+- **Record Wall** — player Sonora/Navidrome nativo nell'isola: pannello
+  integrato come la Mappa del lavoro, mensola di copertine, lista brani,
+  giradischi dipinto con QPainter, puntina trascinabile per cambiare brano,
+  coda dell'album, pausa e comandi da tray/isola. Credenziali con token, mai
+  la password; `tools/check_recordwall.py` verifica tutto con un mock locale.
+- **Record Wall Spotify** — seconda sorgente con OAuth PKCE e selettore
+  Sonora/Spotify nell'header: legge gli album salvati della libreria Spotify e
+  li mostra sulla stessa mensola; play, lista brani e puntina aprono
+  album/brani nell'app Spotify. `tools/check_spotify.py` copre OAuth, album,
+  copertine e interazioni con un mock locale.
+- **Sicurezza Spotify** — Client ID in `Desktop\API keys\spotify\api.txt`;
+  token OAuth in `tokens.dat` cifrati con DPAPI, cartella con ACL solo
+  utente/SYSTEM. I vecchi file in `%APPDATA%\DynamicIsland` vengono migrati e
+  rimossi.
+- **Approvazioni OpenCode V2** — plugin server nativo con
+  `ctx.permission.hook("evaluate")`: Consenti/Nega dall'isola, fallback al prompt
+  OpenCode se l'isola non risponde, nessun auto-allow; il vecchio script V1
+  resta per OpenCode 1.x.
+- **Attività OpenCode V2** — il pannello Agenti legge `session_v2` /
+  `session_message` e mostra la sessione corrente e i subagenti.
 - **Porting Linux** — avvio con `install.sh` / `run.sh`, musica via MPRIS
   (`playerctl`), Bluetooth via `bluetoothctl`, temperatura CPU da
   `/sys/class/hwmon`, percorsi XDG per config e download, autostart `.desktop`,

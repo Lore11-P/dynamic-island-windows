@@ -175,8 +175,10 @@ EN: dict[str, str] = {
         "Request expired or already resolved.",
     "Il timeout effettivo \u00e8 al massimo ~49 s: il client interrompe prima.":
         "The effective timeout is at most ~49 s: the client gives up first.",
-    "Il plugin OpenCode \u00e8 solo per la V1; OpenCode 2.x non \u00e8 supportato.":
-        "The OpenCode plugin is V1-only; OpenCode 2.x is not supported.",
+    "Per OpenCode 2.x aggiungi plugins/opencode-v2 alla chiave plugins "
+    "della config globale e ricarica. Per OpenCode 1.x resta lo script legacy.":
+        "For OpenCode 2.x add plugins/opencode-v2 to the global config's "
+        "plugins key and reload. The legacy script remains for OpenCode 1.x.",
     "L'installazione dell'hook non \u00e8 disponibile nella build pacchettizzata.":
         "The hook cannot be installed in the packaged build.",
     "Porta approvazioni": "Approvals port",
@@ -184,10 +186,10 @@ EN: dict[str, str] = {
     "Le approvazioni ascoltano solo 127.0.0.1; il token resta locale.":
         "Approvals only listen on 127.0.0.1; the token stays local.",
     "Plugin OpenCode": "OpenCode plugin",
-    "Il plugin OpenCode \u00e8 manuale: copia scripts/opencode_approval_plugin.js "
-    "nella cartella dei plugin.":
-        "The OpenCode plugin is manual: copy scripts/opencode_approval_plugin.js "
-        "into its plugins folder.",
+    "Il plugin OpenCode 2.x \u00e8 manuale: aggiungi plugins/opencode-v2 "
+    "alla chiave plugins della config globale.":
+        "The OpenCode 2.x plugin is manual: add plugins/opencode-v2 "
+        "to the global config's plugins key.",
     "Apri cartella script": "Open scripts folder",
     "Distanza dal bordo": "Distance from the edge",
     "Ritardo espansione": "Expand delay",
@@ -343,6 +345,80 @@ EN: dict[str, str] = {
     "Avvia o ferma la registrazione": "Start or stop recording",
     "Richieste di approvazione": "Approval requests",
     "Trasferisci file dal telefono": "Transfer files from your phone",
+    # record wall (Navidrome)
+    "Record Wall": "Record Wall",
+    "Record Wall\u2026": "Record Wall\u2026",
+    "Muro dei dischi Navidrome": "Navidrome record wall",
+    "Connetti a Navidrome": "Connect to Navidrome",
+    "Indirizzo del server, utente e password. Viene salvato solo il "
+    "token Subsonic, mai la password.":
+        "Server address, user and password. Only the Subsonic token is "
+        "saved, never the password.",
+    "Server": "Server",
+    "Utente": "User",
+    "Password": "Password",
+    "Connetti": "Connect",
+    "Connetti\u2026": "Connect\u2026",
+    "Connessione\u2026": "Connecting\u2026",
+    "Connessione non riuscita.": "Connection failed.",
+    "Cambia server": "Change server",
+    "Rimescola": "Shuffle",
+    "Carica 24 dischi nuovi": "Load 24 new records",
+    "Carico il muro\u2026": "Loading the wall\u2026",
+    "Carico l'album\u2026": "Loading the album\u2026",
+    "Nessun album nella libreria.": "No albums in the library.",
+    "Questo album non ha brani.": "This album has no tracks.",
+    "Scegli un disco dalla mensola": "Pick a record from the shelf",
+    "Passa su un disco \u2014 clic per ascoltare":
+        "Hover a record \u2014 click to listen",
+    "Riproduci": "Play",
+    "In pausa": "Paused",
+    "Brano precedente": "Previous track",
+    "Brano successivo": "Next track",
+    "Fine lato A": "End of side A",
+    "Errore di riproduzione": "Playback error",
+    "Il tuo muro dei dischi": "Your record wall",
+    "Chiudi": "Close",
+    "Sorgente": "Source",
+    "Connetti a Spotify": "Connect to Spotify",
+    "Connetti a Sonora": "Connect to Sonora",
+    "Server Sonora/Navidrome, utente e password. Viene salvato "
+    "solo il token Subsonic, mai la password.":
+        "Sonora/Navidrome server, user and password. Only the Subsonic "
+        "token is saved, never the password.",
+    "Scegli se gli album arrivano da Sonora o da Spotify":
+        "Choose whether albums come from Sonora or Spotify",
+    "Seleziona un disco": "Select a record",
+    "Scegli": "Choose",
+    "Carico i brani\u2026": "Loading tracks\u2026",
+    "Nessun brano": "No tracks",
+    "brani": "tracks",
+    "brano": "track",
+    "Passa su un disco \u2014 clic per selezionare":
+        "Hover a record \u2014 click to select",
+    "Legge solo gli album salvati nella tua libreria Spotify. "
+    "Nessuna password: l'accesso avviene nel browser.":
+        "Reads only the albums saved in your Spotify library. No password: "
+        "sign-in happens in the browser.",
+    "Client ID Spotify": "Spotify Client ID",
+    "Client ID dell'app Spotify": "Spotify app Client ID",
+    "Crea un'app su developer.spotify.com, aggiungi il Redirect URI "
+    "http://127.0.0.1:8888/callback e incolla qui il Client ID. "
+    "Serve Spotify Premium; per aprire i brani serve l'app Spotify.":
+        "Create an app on developer.spotify.com, add the Redirect URI "
+        "http://127.0.0.1:8888/callback and paste the Client ID here. "
+        "Spotify Premium is required; opening tracks uses the Spotify app.",
+    "Connetti con Spotify": "Connect with Spotify",
+    "Guida API": "API guide",
+    "Cambia account": "Change account",
+    "Apro Spotify\u2026": "Opening Spotify\u2026",
+    "Apri": "Open",
+    "Apri in Spotify": "Open in Spotify",
+    "Aperto in Spotify": "Opened in Spotify",
+    "Premi play o trascina la puntina per aprire in Spotify":
+        "Press play or drag the needle to open in Spotify",
+    "Inserisci il Client ID dell'app Spotify.":
+        "Enter the Spotify app Client ID.",
     # phone transfer dialog (LAN)
     "Telefono": "Phone",
     "Telefono\u2026": "Phone\u2026",

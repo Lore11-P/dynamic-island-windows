@@ -216,32 +216,40 @@ def _connect_readonly():
 _SESSION_SQL = """
 SELECT id, parent_id, title, directory, agent, model, time_created, time_updated,
        time_compacting, time_archived
-FROM session
+FROM session_v2
 WHERE time_archived IS NULL
 ORDER BY time_updated DESC
 LIMIT ?
 """
 
 _PART_SQL = """
-SELECT id, message_id, time_updated,
-       json_extract(data,'$.type'),
-       json_extract(data,'$.tool'),
-       json_extract(data,'$.state.status'),
-       json_extract(data,'$.state.input'),
-       COALESCE(json_extract(data,'$.state.time.start'), json_extract(data,'$.time.start')),
-       json_extract(data,'$.reason')
-FROM part
-WHERE session_id = ?
-ORDER BY time_updated DESC
+-- OpenCode V2 stores tool/text/reasoning items inside session_message.data.content;
+-- the legacy `part` table is no longer written.
+SELECT COALESCE(json_extract(c.value, '$.id'), m.id || ':' || c.key),
+       m.id, m.time_updated,
+       json_extract(c.value, '$.type'),
+       json_extract(c.value, '$.name'),
+       json_extract(c.value, '$.state.status'),
+       json_extract(c.value, '$.state.input'),
+       COALESCE(json_extract(c.value, '$.time.created'),
+                json_extract(c.value, '$.time.ran'),
+                m.time_updated),
+       json_extract(c.value, '$.state.error')
+FROM session_message AS m, json_each(m.data, '$.content') AS c
+WHERE m.session_id = ? AND m.type = 'assistant'
+  AND json_valid(m.data)
+  AND json_extract(c.value, '$.type') IN ('tool', 'reasoning', 'text')
+ORDER BY m.time_updated DESC, c.key DESC
 LIMIT ?
 """
 
 _MSG_SQL = """
-SELECT id, time_updated, json_extract(data,'$.role'),
-       json_extract(data,'$.time.completed'),
-       json_extract(data,'$.modelID'), json_extract(data,'$.providerID')
-FROM message
-WHERE session_id = ?
+SELECT id, time_updated, type,
+       json_extract(data, '$.time.completed'),
+       json_extract(data, '$.model.id'),
+       json_extract(data, '$.model.providerID')
+FROM session_message
+WHERE session_id = ? AND type IN ('user', 'assistant')
 ORDER BY time_updated DESC
 LIMIT 4
 """

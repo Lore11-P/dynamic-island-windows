@@ -98,6 +98,8 @@ def main() -> None:
                 command = b"quit"
             elif "--map" in sys.argv[1:]:
                 command = b"map"
+            elif "--recordwall" in sys.argv[1:]:
+                command = b"recordwall"
             else:
                 command = b"show"
             sock.write(command)
@@ -168,6 +170,8 @@ def main() -> None:
             tray.showMessage(t("Concentrazione attiva"),
                              t("L'isola resta nascosta. Disattivala dal menu della tray."))
             return
+        if island._recordwall_view:
+            island.close_recordwall()
         show_island()
         island._map_view = True
         island._expanded = True
@@ -202,6 +206,8 @@ def main() -> None:
                 island.update()
             elif data == b"map":
                 open_map()
+            elif data == b"recordwall":
+                open_recordwall()
             elif data == b"focus":
                 island.set_focus_mode(not island._focus_mode)
             elif data == b"wheel":
@@ -373,6 +379,14 @@ def main() -> None:
             lambda *_args, closed=phone_dialog: _forget_phone(closed))
         phone_dialog.show()
 
+    def open_recordwall() -> None:
+        if island._focus_mode:
+            tray.showMessage(t("Concentrazione attiva"),
+                             t("L'isola resta nascosta. Disattivala dal menu della tray."))
+            return
+        show_island()
+        island.open_recordwall()
+
     def _forget_command_bar(bar) -> None:
         nonlocal command_bar
         if command_bar is bar:
@@ -389,6 +403,7 @@ def main() -> None:
             "screenshot": take_screenshot,
             "record": actions.toggle_recording,
             "phone": open_phone,
+            "recordwall": open_recordwall,
         }
         if cfg.get("show_approvals", True):
             callbacks["approvals"] = lambda: island.open_approvals()
@@ -422,6 +437,7 @@ def main() -> None:
     island.record_requested.connect(actions.toggle_recording)
     island.phone_requested.connect(open_phone)
     island.commands_requested.connect(open_commands)
+    island.recordwall_requested.connect(open_recordwall)
 
     act_screenshot = menu.addAction(t("Screenshot"))
     act_screenshot.triggered.connect(take_screenshot)
@@ -435,6 +451,8 @@ def main() -> None:
     actions.recording_changed.connect(update_record_action)
     act_phone = menu.addAction(t("Telefono\u2026"))
     act_phone.triggered.connect(open_phone)
+    act_recordwall = menu.addAction(t("Record Wall\u2026"))
+    act_recordwall.triggered.connect(open_recordwall)
     act_commands = menu.addAction(commands_label())
     act_commands.triggered.connect(open_commands)
     menu.addSeparator()
@@ -826,6 +844,11 @@ def main() -> None:
         except Exception:
             pass
         try:
+            if island._recordwall is not None:
+                island._recordwall.stop_playback()
+        except Exception:
+            pass
+        try:
             hub.stop()
         except Exception:
             pass
@@ -861,6 +884,8 @@ def main() -> None:
 
     app.commitDataRequest.connect(commit_session)
     app.aboutToQuit.connect(shutdown)
+    if "--recordwall" in sys.argv[1:]:
+        QTimer.singleShot(0, open_recordwall)
     app.exec()
 
 

@@ -375,8 +375,9 @@ class SettingsDialog(Dialog):
             form.addRow(install_note)
 
         plugin_note = QLabel(t(
-            "Il plugin OpenCode \u00e8 solo per la V1; OpenCode 2.x non "
-            "\u00e8 supportato."))
+            "Per OpenCode 2.x aggiungi plugins/opencode-v2 alla chiave "
+            "plugins della config globale e ricarica. Per OpenCode 1.x "
+            "resta lo script legacy."))
         plugin_note.setProperty("muted", True)
         plugin_note.setWordWrap(True)
         form.addRow(plugin_note)

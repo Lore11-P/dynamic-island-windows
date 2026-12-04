@@ -59,7 +59,8 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   temperatura GPU e (opzionale su Windows) CPU.
 - **Bluetooth** — dispositivi connessi e notifiche di connessione/disconnessione.
 - **Approvazioni agenti** — server solo su `127.0.0.1`: Consenti / Nega / Nega
-  tutte per Claude Code (hook con backup) e OpenCode (plugin V1 manuale).
+  tutte per Claude Code (hook con backup) e OpenCode 2.x (plugin server V2
+  nativo con fallback al prompt OpenCode); lo script V1 resta per OpenCode 1.x.
 - **Animazioni** — molle smorzate, timer preciso a 8 ms, fade morbidi; passando il
   cursore compaiono solo le icone delle attività in corso, il pannello completo si
   apre al click.
@@ -69,6 +70,10 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   opzionale, registrazione video con ffmpeg (solo video, cap 2 GiB).
 - **Telefono** — pagina LAN temporanea con QR per inviare o scaricare file dalla
   shelf; HTTP con token (non cifrato), 10 minuti, solo a finestra aperta.
+- **Record Wall** — muro dei dischi nativo (QPainter, niente web view) con
+  sorgente **Sonora (Navidrome)** o **Spotify**: mensola di copertine, lista
+  brani integrata, giradischi e puntina trascinabile. Con Spotify mostra gli
+  album salvati e apre album/brani nell'app Spotify.
 - **Comandi** — barra filtrabile con `Ctrl+Alt+Space` su Windows (o dal menu),
   scorciatoia configurabile.
 - **Impostazioni** — finestra GUI con temi Notte / Chiaro / Vetro e lingua
@@ -147,6 +152,10 @@ Per provare l'interfaccia con dati finti:
 - **FFmpeg** nel `PATH` — conversioni audio/video e registrazione dello schermo
 - **Estensione Chrome** — percentuale dei download del browser (vedi sotto)
 - **Helper temperatura CPU** — temperatura della CPU (vedi sotto)
+- **Plugin OpenCode 2.x** — approvazioni nell'isola: aggiungi il percorso
+  assoluto di `plugins/opencode-v2` alla chiave `plugins` in
+  `~/.config/opencode/opencode.json` e ricarica OpenCode. Dettagli e fallback in
+  [`plugins/opencode-v2/README.md`](plugins/opencode-v2/README.md).
 
 ### 5. Avvio automatico
 
@@ -282,6 +291,7 @@ Dal menu dell'icona nella tray:
 - Screenshot
 - Registra schermo / Ferma registrazione
 - Telefono…
+- Record Wall…
 - Comandi… (`Ctrl+Alt+Space`)
 - Mostra / Nascondi
 - Espandi / Comprimi
@@ -317,8 +327,11 @@ Le **Approvazioni** si aprono da sole su una nuova richiesta; in modalità
 concentrazione la finestra non ruba il focus. Mostra comando, `cwd` e dettagli,
 con Consenti / Nega / Nega tutte. Per Claude Code installa l'hook da
 **Impostazioni → Approvazioni → Hook Claude Code** (scrive
-`~/.claude/settings.json` con backup) e riavvia Claude Code; per OpenCode copia a
-mano `scripts/opencode_approval_plugin.js` nella cartella dei plugin (solo V1).
+`~/.claude/settings.json` con backup) e riavvia Claude Code. Per OpenCode 2.x
+aggiungi la cartella `plugins/opencode-v2` alla chiave `plugins` della config
+globale (`~/.config/opencode/opencode.json`); per OpenCode 1.x resta lo script
+legacy `scripts/opencode_approval_plugin.js`. Se l'isola è chiusa o non
+risponde, OpenCode mostra il proprio prompt.
 
 **Telefono…** apre una finestra con QR e link: stessa Wi-Fi, server attivo solo
 mentre la finestra è aperta, link valido 10 minuti; la connessione è HTTP e non
@@ -545,15 +558,32 @@ docs/preview.png      anteprima
   eliminato se lo stop non riesce.
 - **Approvazioni** — l'hook Claude Code va installato dalle impostazioni (scrive
   `~/.claude/settings.json` con backup) e Claude Code va riavviato; nella build
-  pacchettizzata l'installazione dell'hook è disattivata. Il plugin OpenCode è
-  manuale e solo per la V1: OpenCode 2.x non è supportato. Il server vive solo
-  mentre l'app è aperta e il timeout effettivo è al massimo ~49 s perché il client
-  si ferma prima. Il token è leggibile da qualsiasi processo dello stesso utente:
-  il modello di minaccia è locale, stesso utente.
+  pacchettizzata l'installazione dell'hook è disattivata. Il plugin OpenCode 2.x
+  è manuale (`plugins/opencode-v2` nella config globale); il vecchio script V1
+  resta per OpenCode 1.x. Il server vive solo mentre l'app è aperta e il timeout
+  effettivo è al massimo ~49 s perché il client si ferma prima. Se l'isola non
+  risponde, il plugin lascia il prompt nativo di OpenCode (nessun auto-allow).
+  Il token è leggibile da qualsiasi processo dello stesso utente: il modello di
+  minaccia è locale, stesso utente.
 - **Appunti** — opt-in, locali e non cifrati; l'esclusione dei gestori di password
   è best-effort (formati Windows e processo in primo piano, hint KDE su Linux).
   Il testo è limitato a 10.000 caratteri; le immagini sono PNG. I fissati
   sopravvivono a trim e svuotamento.
+- **Record Wall** — richiede un server Sonora/Navidrome/Subsonic raggiungibile
+  oppure un'app Spotify in Development Mode. Con Sonora l'URL può essere HTTP o
+  HTTPS e il token è salvato in `%APPDATA%\DynamicIsland\recordwall.json`
+  (solo server, utente, salt e token; mai la password). Con Spotify servono
+  Spotify Premium, un Client ID e il Redirect URI
+  `http://127.0.0.1:8888/callback`; vengono letti solo gli album salvati e
+  l'audio resta nell'app Spotify (nessuno stream dentro l'isola). Il Client ID
+  Spotify sta in `Desktop\API keys\spotify\api.txt`; i token OAuth sono in
+  `tokens.dat` nella stessa cartella, cifrati con DPAPI e protetti da ACL solo
+  per l'utente corrente e SYSTEM. La guida per leggere entrambi i file è in
+  `Desktop\API keys\spotify\GUIDA.txt`. La puntina sceglie il brano, non i
+  secondi: non c'è seek. Se il codec del file non è supportato da
+  QtMultimedia, aggiungi la transcodifica lato Sonora. Il Record Wall è un
+  pannello dentro l'isola, come la Mappa del lavoro: non apre una finestra
+  separata e si chiude con "Chiudi" tornando alla pillola.
 - **Calendario** — solo `RRULE` `DAILY`/`WEEKLY`; `BYDAY` non viene espanso (una
   sola occorrenza), `RECURRENCE-ID` non è supportato e `EXDATE` è basico. Orizzonte
   30 giorni, file fino a 5 MB, URL senza autenticazione. Gli alias `TZID` Windows
@@ -603,10 +633,18 @@ Tutto gira in locale; questi sono i soli flussi di dati e le porte da conoscere:
 - **Telefono** — la pagina LAN è servita solo mentre la finestra è aperta, con
   token e TTL; i file passano sulla rete locale in HTTP.
 - **Approvazioni** — server solo su `127.0.0.1`; il token è in `approvals.token` e
-  i dettagli restano in memoria.
+  i dettagli restano in memoria. Il plugin OpenCode 2.x legge solo
+  `approvals.token`, `approvals.url`, `approvals.json` e le variabili
+  `DYNAMIC_ISLAND_APPROVAL_*`, e parla solo con `http://127.0.0.1:<porta>` senza
+  redirect. `approvals.json` contiene solo URL e porta, non il token.
 - **Notifiche** — lettura locale in sola lettura del database Windows; non lascia
   il PC.
 - **Appunti** — cronologia locale opt-in, non cifrata.
+- **Record Wall** — le richieste vanno solo al server Sonora/Navidrome
+  configurato o all'API Spotify; `recordwall.json` contiene il token Subsonic
+  (non la password). Il Client ID Spotify sta in `Desktop\API keys\spotify\api.txt`
+  e i token OAuth in `tokens.dat`, cifrati con DPAPI e con ACL solo
+  utente/SYSTEM: non sono nel profilo roaming né in chiaro.
 - **Quote** — solo file e database locali.
 - **Bridge download** — ascolta solo su `127.0.0.1:8765`.
 - **Mappa del lavoro** — legge in sola lettura i dati locali di OpenCode, Claude

@@ -54,6 +54,7 @@ class Island(QWidget):
     record_requested = Signal()
     phone_requested = Signal()
     commands_requested = Signal()
+    recordwall_requested = Signal()
 
     def __init__(self, hub, cfg: dict, demo: bool = False):
         super().__init__(None)
@@ -117,6 +118,8 @@ class Island(QWidget):
         self._map_seen: dict[str, str] = {}
         self._map_session_id: str | None = None
         self._map_pulses: list[dict] = []
+        self._recordwall_view = False
+        self._recordwall = None
         self._proc_sort = "cpu"
 
         self._last_touch = time.monotonic()
@@ -2519,6 +2522,16 @@ class Island(QWidget):
             wheel.close()
         super().hideEvent(event)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._recordwall_view and self._recordwall is not None:
+            QTimer.singleShot(0, self._raise_recordwall)
+
+    def _raise_recordwall(self) -> None:
+        if self._recordwall_view and self._recordwall is not None:
+            self._recordwall.show()
+            self._recordwall.raise_()
+
     def enterEvent(self, event) -> None:
         self._cancel_auto_hide()
         self._hover = True
@@ -2815,6 +2828,8 @@ class Island(QWidget):
         menu.addAction(record_label).triggered.connect(self.record_requested.emit)
         menu.addAction(t("Telefono\u2026")).triggered.connect(
             self.phone_requested.emit)
+        menu.addAction(t("Record Wall\u2026")).triggered.connect(
+            self.recordwall_requested.emit)
         menu.addAction(t("Comandi\u2026")).triggered.connect(
             self.commands_requested.emit)
         menu.addSeparator()
@@ -2841,6 +2856,56 @@ class Island(QWidget):
             self._dialog_leave()
             self._inside_press = False
             self._last_touch = time.monotonic()
+
+    def open_recordwall(self) -> None:
+        """Show the record wall embedded in the island panel."""
+        from .recordwall import PANEL_H, PANEL_W, RecordWallDialog
+
+        self._cancel_auto_hide()
+        self._map_view = False
+        if self._recordwall is None:
+            self._recordwall = RecordWallDialog(self, embedded=True)
+            self._recordwall.closed.connect(self.close_recordwall)
+            self._recordwall.setGeometry(
+                max(0, (self.width() - PANEL_W) // 2),
+                max(0, (self.height() - PANEL_H) // 2),
+                PANEL_W, PANEL_H)
+        self._recordwall_view = True
+        self._expanded = True
+        self._pinned = True
+        self._leave_timer.stop()
+        was_visible = self.isVisible()
+        if self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus:
+            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
+            if was_visible:
+                self.show()
+        self._recordwall.show()
+        self._recordwall.raise_()
+        self.activateWindow()
+        self._recordwall.view.setFocus()
+        self._update_input_mask(*self._rects())
+        self.update()
+
+    def close_recordwall(self) -> None:
+        """Hide the record wall and return to the normal island pill."""
+        if not self._recordwall_view and self._recordwall is None:
+            return
+        self._recordwall_view = False
+        if self._recordwall is not None:
+            try:
+                self._recordwall.stop_playback()
+                self._recordwall.hide()
+            except RuntimeError:
+                self._recordwall = None
+        self._pinned = False
+        self._expanded = False
+        was_visible = self.isVisible()
+        if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
+            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
+            if was_visible:
+                self.show()
+        self._update_input_mask(*self._rects())
+        self.update()
 
     def open_timers(self) -> None:
         from .timers import TimersDialog
@@ -3157,7 +3222,8 @@ class Island(QWidget):
             return
         if (not self.isVisible() or self._user_hidden or self._inside_press
                 or self._dialog_open or self._dropping or self._drag_out
-                or self._focus_mode or self._convert_wheel is not None):
+                or self._focus_mode or self._convert_wheel is not None
+                or self._recordwall_view):
             return
         pos = QCursor.pos()
         try:
@@ -3199,6 +3265,8 @@ class Island(QWidget):
     def nativeEvent(self, eventType, message):
         if not platform.IS_WINDOWS:
             return super().nativeEvent(eventType, message)
+        if self._recordwall_view:
+            return super().nativeEvent(eventType, message)
         from ctypes import wintypes
         try:
             if bytes(eventType) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
@@ -3216,11 +3284,14 @@ class Island(QWidget):
     def _update_input_mask(self, pill: QRectF, circle: QRectF) -> None:
         if not self._mask_supported():
             return
-        region = QRegion(pill.adjusted(-15.0, -15.0, 15.0, 15.0).toRect())
-        if circle.width() > 1.0:
-            region = region.united(
-                QRegion(circle.adjusted(-14.0, -14.0, 14.0, 14.0).toRect())
-            )
+        if self._recordwall_view:
+            region = QRegion(self.rect())
+        else:
+            region = QRegion(pill.adjusted(-15.0, -15.0, 15.0, 15.0).toRect())
+            if circle.width() > 1.0:
+                region = region.united(
+                    QRegion(circle.adjusted(-14.0, -14.0, 14.0, 14.0).toRect())
+                )
         if region != self._mask_region:
             self._mask_region = region
             self.setMask(region)
