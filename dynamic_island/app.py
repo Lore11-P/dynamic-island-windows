@@ -844,8 +844,8 @@ def main() -> None:
         except Exception:
             pass
         try:
-            if island._recordwall is not None:
-                island._recordwall.stop_playback()
+            if island._recordwall_controller is not None:
+                island._recordwall_controller.stop_playback()
         except Exception:
             pass
         try:

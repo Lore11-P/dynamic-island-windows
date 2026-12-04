@@ -119,7 +119,10 @@ class Island(QWidget):
         self._map_session_id: str | None = None
         self._map_pulses: list[dict] = []
         self._recordwall_view = False
+        self._recordwall_full = False
         self._recordwall = None
+        self._recordwall_strip = None
+        self._recordwall_controller = None
         self._proc_sort = "cpu"
 
         self._last_touch = time.monotonic()
@@ -318,6 +321,7 @@ class Island(QWidget):
         if (auto_ms > 0 and self.isVisible() and not self._hidden_auto
                 and not self._auto_hiding and self._notification is None
                 and not self._focus_mode and self._convert_wheel is None
+                and not self._recordwall_view
                 and not (self._hover or self._dropping or self._drag_out)
                 and (now - self._last_touch) * 1000.0 > auto_ms):
             self._fade_out()
@@ -462,10 +466,14 @@ class Island(QWidget):
             max_events = 3
         events = [e for e in (getattr(self.hub, "calendar", None) or [])
                   if isinstance(e, dict)][:max_events]
+        if self._recordwall_view:
+            events = []
         quotas = [q for q in (getattr(self.hub, "quotas", None) or [])
                   if isinstance(q, dict)][:6] if self.cfg.get("show_quotas", True) else []
+        if self._recordwall_view:
+            quotas = []
         quota_rows = len(quotas)
-        files = self.hub.files
+        files = [] if self._recordwall_view else self.hub.files
 
         def col_clock(file_rows, event_rows, extras):
             rows: list[tuple] = []
@@ -513,7 +521,7 @@ class Island(QWidget):
             if self.hub.media:
                 rows.append(("media", y, 128.0, None))
                 y += 128.0
-            downloads = self.hub.downloads
+            downloads = [] if self._recordwall_view else self.hub.downloads
             if downloads:
                 if y > top:
                     y += gap
@@ -522,7 +530,7 @@ class Island(QWidget):
                 shown = downloads[:max_dl]
                 rows.append(("dl_rows", y, len(shown) * 40.0, shown))
                 y += len(shown) * 40.0
-            agents = self.hub.agents
+            agents = [] if self._recordwall_view else self.hub.agents
             if agents:
                 if y > top:
                     y += gap
@@ -531,6 +539,9 @@ class Island(QWidget):
                 shown = agents[:max_ag]
                 rows.append(("ag_rows", y, len(shown) * 40.0, shown))
                 y += len(shown) * 40.0
+            button_y = max(y + (gap if y > top else 0), 330.0)
+            rows.append(("recordwall_button", button_y, 36.0, None))
+            y = button_y + 36.0
             return 384.0, rows
 
         def col_system():
@@ -565,12 +576,12 @@ class Island(QWidget):
                 y += 24.0
                 rows.append(("qa_rows", y, quota_rows * 26.0, quotas[:quota_rows]))
                 y += quota_rows * 26.0
-            if self.cfg.get("show_approvals", True):
+            if self.cfg.get("show_approvals", True) and not self._recordwall_view:
                 if y > top:
                     y += gap
                 rows.append(("approvals_link", y, 22.0, self.hub.approvals_count()))
                 y += 22.0
-            bt = self.hub.bluetooth
+            bt = None if self._recordwall_view else self.hub.bluetooth
             if bt:
                 if y > top:
                     y += gap
@@ -608,9 +619,17 @@ class Island(QWidget):
             right = col_system()
             if right[1]:
                 columns.append(right)
-            processes = col_processes()
-            if processes[1]:
-                columns.append(processes)
+            if not self._recordwall_view:
+                processes = col_processes()
+                if processes[1]:
+                    columns.append(processes)
+            if self._recordwall_view and len(columns) == 3:
+                current = (sum(width for width, _rows in columns)
+                           + gap * (len(columns) - 1) + 2 * pad)
+                extra = max(0.0, 1360.0 - current)
+                if extra:
+                    columns = [(width + extra / 3.0, rows)
+                               for width, rows in columns]
 
             blocks: list[tuple] = []
             x = pad
@@ -630,9 +649,10 @@ class Island(QWidget):
         extras = {"date": True, "weather": True, "uptime": True, "links": True}
         file_rows = min(len(files), max_files)
         event_rows = len(events)
+        limit = 384.0 if self._recordwall_view else MAX_CARD_H
         while True:
             blocks, height, width = build(file_rows, event_rows, extras)
-            if height <= MAX_CARD_H:
+            if height <= limit:
                 return blocks, height, width
             if file_rows > 0:
                 file_rows -= 1
@@ -1214,6 +1234,8 @@ class Island(QWidget):
                 self._paint_agent_header(p, block[1], block[2], origin, mouse)
             elif kind == "ag_rows":
                 self._paint_agent_rows(p, block[1], block[2], origin, mouse)
+            elif kind == "recordwall_button":
+                self._paint_recordwall_button(p, block[1], origin, mouse)
             elif kind == "oc_header":
                 self._paint_header_value(p, block[1], t("OpenCode"), block[2])
             elif kind == "oc_rows":
@@ -1425,6 +1447,29 @@ class Island(QWidget):
                                  max(10.0, rect.width() - 72.0), rect.height()),
                        t("in carica"), self._f(10), theme.TEXT3,
                        align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def _paint_recordwall_button(self, p: QPainter, rect: QRectF,
+                                 origin: QPointF, mouse: QPointF) -> None:
+        pill = QRectF(rect.center().x() - 110.0, rect.top(), 220.0, rect.height())
+        hover = pill.contains(mouse)
+        p.setPen(QPen(theme.ACCENT if hover else theme.BORDER, 1.0))
+        p.setBrush(theme.alpha(theme.ACCENT if hover else theme.TEXT,
+                               30 if hover else 12))
+        p.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0)
+        icon_rect = QRectF(pill.left() + 14.0, pill.center().y() - 8.0, 16.0, 16.0)
+        p.save()
+        p.translate(icon_rect.center())
+        if self._recordwall_view:
+            p.rotate(180.0)
+        icons.chevron_down(p, QRectF(-8.0, -8.0, 16.0, 16.0),
+                           theme.TEXT if hover else theme.TEXT2, 1.7)
+        p.restore()
+        self._text(p, QRectF(pill.left() + 38.0, pill.top(),
+                             pill.width() - 48.0, pill.height()),
+                   t("Record wall"), self._f(11, 600),
+                   theme.TEXT if hover else theme.TEXT2,
+                   align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._buttons.append((pill.translated(origin), "recordwall:toggle"))
 
     def _paint_media_expanded(self, p: QPainter, rect: QRectF, origin: QPointF) -> None:
         media = self.hub.media
@@ -2524,13 +2569,17 @@ class Island(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if self._recordwall_view and self._recordwall is not None:
+        if self._recordwall_view:
             QTimer.singleShot(0, self._raise_recordwall)
 
     def _raise_recordwall(self) -> None:
-        if self._recordwall_view and self._recordwall is not None:
-            self._recordwall.show()
-            self._recordwall.raise_()
+        if not self._recordwall_view:
+            return
+        target = (self._recordwall_controller if self._recordwall_full
+                  else self._recordwall_strip)
+        if target is not None:
+            target.show()
+            target.raise_()
 
     def enterEvent(self, event) -> None:
         self._cancel_auto_hide()
@@ -2700,6 +2749,12 @@ class Island(QWidget):
         return pm
 
     def _do(self, action: str) -> None:
+        if action == "recordwall:toggle":
+            if self._recordwall_view:
+                self.close_recordwall()
+            else:
+                self.open_recordwall()
+            return
         if action.startswith("procsort:"):
             key = action[9:]
             if key in ("cpu", "ram", "gpu", "net"):
@@ -2858,19 +2913,55 @@ class Island(QWidget):
             self._last_touch = time.monotonic()
 
     def open_recordwall(self) -> None:
-        """Show the record wall embedded in the island panel."""
-        from .recordwall import PANEL_H, PANEL_W, RecordWallDialog
+        """Show the compact Record Wall strip below the island sections."""
+        from .recordwall_strip import STRIP_H, RecordWallStrip
 
         self._cancel_auto_hide()
         self._map_view = False
-        if self._recordwall is None:
-            self._recordwall = RecordWallDialog(self, embedded=True)
-            self._recordwall.closed.connect(self.close_recordwall)
-            self._recordwall.setGeometry(
-                max(0, (self.width() - PANEL_W) // 2),
-                max(0, (self.height() - PANEL_H) // 2),
-                PANEL_W, PANEL_H)
+        controller = self._recordwall_session()
+        if self._recordwall_strip is None:
+            self._recordwall_strip = RecordWallStrip(controller, self)
+            self._recordwall_strip.configure_requested.connect(
+                self.open_recordwall_full)
+            self._recordwall_strip.hide()
         self._recordwall_view = True
+        self._recordwall_full = False
+        self._expanded = True
+        self._pinned = True
+        self._leave_timer.stop()
+        was_visible = self.isVisible()
+        if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
+            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
+            if was_visible:
+                self.show()
+        _blocks, height, _width = self._layout()
+        strip_w = min(1360, self.width() - 40)
+        strip_y = min(self.height() - STRIP_H - 4,
+                      max(10, 10 + int(height) + 10))
+        self._recordwall_strip.setGeometry(
+            (self.width() - strip_w) // 2, strip_y, strip_w, STRIP_H)
+        self._recordwall_strip.show()
+        self._recordwall_strip.raise_()
+        self._update_input_mask(*self._rects())
+        self.update()
+
+    def _recordwall_session(self):
+        from .recordwall import RecordWallDialog
+
+        if self._recordwall_controller is None:
+            self._recordwall_controller = RecordWallDialog(self, embedded=True)
+            self._recordwall_controller.hide()
+            self._recordwall_controller.closed.connect(self._recordwall_closed)
+        return self._recordwall_controller
+
+    def open_recordwall_full(self) -> None:
+        """Show the full Record Wall for connection/source configuration."""
+        self._cancel_auto_hide()
+        controller = self._recordwall_session()
+        if self._recordwall_strip is not None:
+            self._recordwall_strip.hide()
+        self._recordwall_view = True
+        self._recordwall_full = True
         self._expanded = True
         self._pinned = True
         self._leave_timer.stop()
@@ -2879,26 +2970,45 @@ class Island(QWidget):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
             if was_visible:
                 self.show()
-        self._recordwall.show()
-        self._recordwall.raise_()
+        controller.setGeometry(20, 10, 1360, 580)
+        controller.show()
+        controller.raise_()
         self.activateWindow()
-        self._recordwall.view.setFocus()
-        self._update_input_mask(*self._rects())
+        controller.view.setFocus()
+        self.update()
+
+    def _recordwall_closed(self) -> None:
+        if self._recordwall_controller is not None:
+            self._recordwall_controller.hide()
+        if not self._recordwall_view:
+            return
+        self._recordwall_full = False
+        was_visible = self.isVisible()
+        if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
+            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
+            if was_visible:
+                self.show()
+        if self._recordwall_strip is not None:
+            self._recordwall_strip.show()
+            self._recordwall_strip.raise_()
         self.update()
 
     def close_recordwall(self) -> None:
-        """Hide the record wall and return to the normal island pill."""
-        if not self._recordwall_view and self._recordwall is None:
+        """Hide the Record Wall strip and keep the normal island sections."""
+        if not self._recordwall_view and self._recordwall_strip is None:
             return
         self._recordwall_view = False
-        if self._recordwall is not None:
+        self._recordwall_full = False
+        if self._recordwall_strip is not None:
+            self._recordwall_strip.hide()
+        if self._recordwall_controller is not None:
             try:
-                self._recordwall.stop_playback()
-                self._recordwall.hide()
+                self._recordwall_controller.stop_playback()
+                self._recordwall_controller.hide()
             except RuntimeError:
-                self._recordwall = None
+                self._recordwall_controller = None
         self._pinned = False
-        self._expanded = False
+        self._expanded = True
         was_visible = self.isVisible()
         if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)

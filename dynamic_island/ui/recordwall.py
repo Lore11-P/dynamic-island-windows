@@ -988,6 +988,7 @@ class RecordWallDialog(Dialog):
     """Non-modal record wall window, or an embedded island sub-panel."""
 
     closed = Signal()
+    changed = Signal()
 
     def __init__(self, parent: QWidget | None = None,
                  embedded: bool = False):
@@ -1427,6 +1428,7 @@ class RecordWallDialog(Dialog):
         self.view.setFocus()
         self.view.set_status(t("Carico il muro\u2026"))
         self._provider.load_albums(WALL_SIZE)
+        self.changed.emit()
 
     def _start_spotify(self, tokens: dict) -> None:
         self._stop_provider()
@@ -1460,6 +1462,7 @@ class RecordWallDialog(Dialog):
         self.view.setFocus()
         self.view.set_status(t("Carico il muro\u2026"))
         self._provider.load_albums(WALL_SIZE)
+        self.changed.emit()
 
     def _stop_provider(self) -> None:
         if self._provider is not None:
@@ -1483,6 +1486,7 @@ class RecordWallDialog(Dialog):
             self._provider.load_album(self._albums[0].id)
         for album in self._albums:
             self._provider.load_cover(album.cover_art)
+        self.changed.emit()
 
     def _on_cover(self, cover_art: str, data: bytes) -> None:
         if self.sender() is not self._provider:
@@ -1491,6 +1495,7 @@ class RecordWallDialog(Dialog):
         if not data or not pixmap.loadFromData(data):
             return
         self.view.set_cover(cover_art, pixmap)
+        self.changed.emit()
 
     def _on_tracks(self, album_id: str, tracks: list) -> None:
         if self.sender() is not self._provider:
@@ -1516,6 +1521,7 @@ class RecordWallDialog(Dialog):
                 f"{focused.artist} \u00b7 {len(tracks)} "
                 + (t("brani") if len(tracks) != 1 else t("brano")))
             self.view.set_status("")
+        self.changed.emit()
 
     def _on_provider_error(self, message: str) -> None:
         if self.sender() is not self._provider:
@@ -1532,6 +1538,7 @@ class RecordWallDialog(Dialog):
         self._queue = []
         self._index = -1
         self._pending_album = album
+        self.changed.emit()
         cached = self._tracks_by_album.get(album.id)
         if cached:
             self._pending_album = None
@@ -1554,6 +1561,7 @@ class RecordWallDialog(Dialog):
             self._update_now_playing(tracks[0])
             self.view.set_status(t(
                 "Premi play o trascina la puntina per aprire in Spotify"))
+            self.changed.emit()
             return
         self._play_index(0)
 
@@ -1570,12 +1578,14 @@ class RecordWallDialog(Dialog):
             self.view.set_playing(False)
             self._open_spotify("track", track.id)
             self.view.set_status(f"{t('Aperto in Spotify')} \u00b7 {track.title}")
+            self.changed.emit()
             return
         self._player.setSource(QUrl(self._provider.stream_url(track.id)))
         self._player.play()
         self.view.set_status("")
         self.view.set_playing(True)
         self._provider.scrobble(track.id, False)
+        self.changed.emit()
 
     def _open_spotify(self, kind: str, spotify_id: str) -> None:
         uri = f"spotify:{kind}:{spotify_id}"
@@ -1649,6 +1659,7 @@ class RecordWallDialog(Dialog):
             return
         self.view.set_status(t("Carico il muro\u2026"))
         self._provider.load_albums(WALL_SIZE)
+        self.changed.emit()
 
     # --------------------------------------------------- player signals
     def _on_media_status(self, status) -> None:
@@ -1675,6 +1686,7 @@ class RecordWallDialog(Dialog):
         self.play_button.setToolTip(t("Pausa") if playing else t("Riproduci"))
         if playing:
             self._update_now_playing()
+        self.changed.emit()
 
     def _on_player_error(self, error, message: str) -> None:
         if self._source != "navidrome":
@@ -1724,6 +1736,20 @@ class RecordWallDialog(Dialog):
 
     def _edit_server(self) -> None:
         self._show_connect("")
+
+    def switch_source(self, source: str) -> bool:
+        """Switch library source without opening the connect page."""
+        if source == "spotify":
+            tokens = spotify.load_tokens()
+            if not tokens:
+                return False
+            self._start_spotify(tokens)
+            return True
+        credentials = navidrome.load_credentials()
+        if not credentials:
+            return False
+        self._start_wall(credentials)
+        return True
 
     def _open_api_guide(self) -> None:
         guide = spotify.KEY_DIR / "GUIDA.txt"

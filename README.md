@@ -71,9 +71,10 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
 - **Telefono** — pagina LAN temporanea con QR per inviare o scaricare file dalla
   shelf; HTTP con token (non cifrato), 10 minuti, solo a finestra aperta.
 - **Record Wall** — muro dei dischi nativo (QPainter, niente web view) con
-  sorgente **Sonora (Navidrome)** o **Spotify**: mensola di copertine, lista
-  brani integrata, giradischi e puntina trascinabile. Con Spotify mostra gli
-  album salvati e apre album/brani nell'app Spotify.
+  sorgente **Sonora (Navidrome)** o **Spotify**: pulsante **Record wall** al
+  centro dell'isola, striscia sotto le sezioni con copertine, brani e tre
+  controlli circolari; il pannello completo serve per configurare account e
+  sorgente.
 - **Comandi** — barra filtrabile con `Ctrl+Alt+Space` su Windows (o dal menu),
   scorciatoia configurabile.
 - **Impostazioni** — finestra GUI con temi Notte / Chiaro / Vetro e lingua
@@ -581,9 +582,10 @@ docs/preview.png      anteprima
   per l'utente corrente e SYSTEM. La guida per leggere entrambi i file è in
   `Desktop\API keys\spotify\GUIDA.txt`. La puntina sceglie il brano, non i
   secondi: non c'è seek. Se il codec del file non è supportato da
-  QtMultimedia, aggiungi la transcodifica lato Sonora. Il Record Wall è un
-  pannello dentro l'isola, come la Mappa del lavoro: non apre una finestra
-  separata e si chiude con "Chiudi" tornando alla pillola.
+  QtMultimedia, aggiungi la transcodifica lato Sonora. Il Record Wall è una
+  striscia sotto le tre sezioni dell'isola, aperta dal pulsante **Record wall**;
+  il pannello completo (stessa finestra) serve per configurare Sonora/Spotify
+  e si chiude tornando alla striscia.
 - **Calendario** — solo `RRULE` `DAILY`/`WEEKLY`; `BYDAY` non viene espanso (una
   sola occorrenza), `RECURRENCE-ID` non è supportato e `EXDATE` è basico. Orizzonte
   30 giorni, file fino a 5 MB, URL senza autenticazione. Gli alias `TZID` Windows

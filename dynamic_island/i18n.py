@@ -347,6 +347,7 @@ EN: dict[str, str] = {
     "Trasferisci file dal telefono": "Transfer files from your phone",
     # record wall (Navidrome)
     "Record Wall": "Record Wall",
+    "Record wall": "Record wall",
     "Record Wall\u2026": "Record Wall\u2026",
     "Muro dei dischi Navidrome": "Navidrome record wall",
     "Connetti a Navidrome": "Connect to Navidrome",
