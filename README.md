@@ -1,6 +1,7 @@
 # Dynamic Island per Windows e Linux
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Installer Windows](https://img.shields.io/badge/Download-Installer%20Windows-2ea44f?logo=windows)](https://github.com/Lore11-P/dynamic-island-windows/releases/latest)
 
 Una Dynamic Island in stile iPhone per il desktop, scritta in Python con PySide6:
 un widget flottante sempre in alto, senza cornice, che mostra musica, download,
@@ -114,9 +115,38 @@ chiude tutto.
 - **Opzionale** — helper con privilegi elevati per la temperatura della CPU (solo Windows)
 - Per GPU e temperatura GPU serve una scheda **NVIDIA** con `nvidia-smi` nel `PATH`
 - Su Linux: `playerctl` per la musica, `bluetoothctl` (BlueZ) per il Bluetooth
-- Per creare l'installer: PyInstaller (installato da `build.ps1`) e Inno Setup 6.3+
+- Per creare l'installer: PyInstaller **6.22.3** (build-time, non è una
+  dipendenza dell'app) e Inno Setup **6.7.3+**.
 
 ## Installazione
+
+### Installer Windows (.exe)
+
+[**Scarica DynamicIsland-1.0.0-setup.exe**](https://github.com/Lore11-P/dynamic-island-windows/releases/latest)
+(installer per-utente, non richiede privilegi di amministratore).
+
+1. Scarica `DynamicIsland-1.0.0-setup.exe` dalla release **v1.0.0**.
+2. Aprilo. Windows mostrerà **“Windows ha protetto il PC”**: è normale perché
+   l'installer **non è firmato digitalmente**. Non abbiamo il budget per un
+   certificato di code signing Microsoft (circa 100 €/anno), quindi SmartScreen
+   non può verificare l'editore. Clicca **Ulteriori informazioni → Esegui
+   comunque** solo se hai scaricato il file da questa release ufficiale.
+3. Verifica il file prima di eseguirlo:
+
+```powershell
+Get-FileHash .\DynamicIsland-1.0.0-setup.exe -Algorithm SHA256
+```
+
+L'hash della release **v1.0.0** è:
+
+```text
+72b5af3db965bfb55a8b9f3f5e62967c08a3d97710aa3e49baf84bdb772d2fe9
+```
+
+Trovi anche `DynamicIsland-1.0.0-setup.exe.sha256` nella release. L'installer
+copia l'app in `%LOCALAPPDATA%\Programs\Dynamic Island`, crea la voce in
+**App e funzioni**, il collegamento nel menu Start e il disinstallatore; non
+tocca le impostazioni in `%APPDATA%\DynamicIsland`.
 
 ### 1. Requisiti di base
 
@@ -204,8 +234,13 @@ Lo script crea la one-folder PyInstaller e l'installer per-utente Inno Setup:
 - `dist\DynamicIsland\DynamicIsland.exe`
 - `dist\DynamicIsland-1.0.0-setup.exe` (versione da `dynamic_island\version.py`)
 
-Servono PyInstaller (installato dallo script) e Inno Setup 6.3+. La build non è
-firmata. Dettagli in [`packaging/README.md`](packaging/README.md).
+Servono PyInstaller 6.22.3 (installato dallo script) e Inno Setup 6.7.3+.
+La build **non è firmata**: SmartScreen mostrerà l'avviso anche sul file
+`setup.exe`. Non abbiamo il budget per un certificato di code signing Microsoft
+(circa 100 €/anno); per una release pubblica ampia va firmata con un
+certificato Authenticode/EV. Pubblica l'asset con nome
+`DynamicIsland-<versione>-setup.exe` e il relativo `.sha256`.
+Dettagli in [`packaging/README.md`](packaging/README.md).
 
 ## Linux
 

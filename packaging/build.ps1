@@ -32,31 +32,39 @@ function Write-Step([string]$Text) {
     Write-Host "==> $Text" -ForegroundColor Cyan
 }
 
+function Invoke-Native([string]$FilePath, [string[]]$Arguments) {
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments `
+        -Wait -NoNewWindow -PassThru
+    if ($process.ExitCode -ne 0) {
+        throw "$FilePath exited with $($process.ExitCode)"
+    }
+}
+
 Push-Location $Root
 try {
     if (-not (Test-Path $Python)) {
         Write-Step "Creating .venv"
         python -m venv $Venv
         if ($LASTEXITCODE -ne 0) { throw "Could not create $Venv" }
-        & $Python -m pip install --upgrade pip
-        & $Python -m pip install -r (Join-Path $Root "requirements.txt")
-        if ($LASTEXITCODE -ne 0) { throw "Could not install requirements" }
+        Invoke-Native $Python @("-m", "pip", "install", "--upgrade", "pip")
+        Invoke-Native $Python @("-m", "pip", "install", "-r",
+                                (Join-Path $Root "requirements.txt"))
     }
 
     if (-not $SkipBuild) {
-        Write-Step "Installing PyInstaller into .venv (build-time only)"
-        & $Python -m pip install --upgrade pyinstaller
-        if ($LASTEXITCODE -ne 0) { throw "Could not install PyInstaller" }
+        Write-Step "Installing PyInstaller 6.22.3 into .venv (build-time only)"
+        Invoke-Native $Python @("-m", "pip", "install", "pyinstaller==6.22.3")
 
         if (Test-Path $DistApp) {
             Remove-Item $DistApp -Recurse -Force
         }
         Write-Step "Building $DistApp"
-        & $Python -m PyInstaller --noconfirm --clean `
-            --distpath (Join-Path $Root "dist") `
-            --workpath (Join-Path $Root "build") `
+        Invoke-Native $Python @(
+            "-m", "PyInstaller", "--noconfirm", "--clean",
+            "--distpath", (Join-Path $Root "dist"),
+            "--workpath", (Join-Path $Root "build"),
             (Join-Path $Root "packaging\dynamic_island.spec")
-        if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+        )
     }
 
     if (-not $SkipInstaller) {

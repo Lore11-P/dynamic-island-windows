@@ -8,10 +8,15 @@ Windows SmartScreen will warn on first run of both the app and the installer.
 - Windows 10/11 x64.
 - Python 3.12+ with the repo `.venv` (the script creates it and installs
   `requirements.txt` if it is missing).
-- [Inno Setup 6.3+](https://jrsoftware.org/isdl.php) for the installer step
+- [Inno Setup 6.7.3+](https://jrsoftware.org/isdl.php) for the installer step
   (the script uses `x64compatible`).
-- PyInstaller is installed into `.venv` by the build script only; it is not an
-  app dependency.
+- PyInstaller **6.22.3** is installed into `.venv` by the build script only; it
+  is not an app dependency.
+
+Builds are unsigned. Windows SmartScreen will warn because there is no
+Microsoft code-signing certificate (about 100 €/year, not in the budget); this
+is expected, not a sign that the build is broken. Verify the SHA-256 of the
+setup file against the release.
 
 ## Commands
 
@@ -58,5 +63,7 @@ The in-app updater reads the latest GitHub release of
 - The GitHub API exposes the asset digest; without a usable digest the app
   opens the releases page instead of downloading.
 
-Builds are unsigned: warn testers about SmartScreen, and sign the installer
-before a wide public release when a certificate is available.
+Builds are unsigned: warn testers about SmartScreen. A Microsoft code-signing
+certificate costs about 100 €/year, which is not in this project's budget, so
+the warning is expected; sign the installer before a wide public release when a
+certificate is available. Verify the release SHA-256.
