@@ -88,6 +88,17 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
 OCR, registrazione, notifiche Windows, HUD del volume e hotkey globale sono solo
 Windows; altrove le sezioni restano vuote o disattivate.
 
+## Record Wall
+
+![Record Wall](docs/recordwall.png)
+
+Il **Record Wall** è un pannello nativo PySide6 che si apre sotto la pillola
+dell'isola, senza finestre separate. Mostra le copertine della libreria scelta
+(Sonora/Navidrome o Spotify), la lista brani e un giradischi con puntina
+trascinabile. Puoi cliccare un disco oppure **trascinarlo sul piatto**; il
+pulsante **Record wall** chiude o riapre il pannello e un clic fuori dall'isola
+chiude tutto.
+
 ## Requisiti
 
 - Windows 10 o 11, oppure Linux con X11 (Wayland: funzioni limitate)
