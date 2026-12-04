@@ -73,8 +73,10 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
 - **Record Wall** — muro dei dischi nativo (QPainter, niente web view) con
   sorgente **Sonora (Navidrome)** o **Spotify**: pulsante **Record wall** al
   centro dell'isola e pannello completo che si apre **sotto la pillola**, con
-  copertine, lista brani, giradischi e puntina trascinabile. Con Spotify mostra
-  gli album salvati e apre album/brani nell'app Spotify.
+  copertine, lista brani, giradischi e puntina trascinabile. Puoi anche
+  **trascinare una copertina o il disco grande sul piatto** per metterlo in
+  riproduzione. Con Spotify mostra gli album salvati e apre album/brani
+  nell'app Spotify.
 - **Comandi** — barra filtrabile con `Ctrl+Alt+Space` su Windows (o dal menu),
   scorciatoia configurabile.
 - **Impostazioni** — finestra GUI con temi Notte / Chiaro / Vetro e lingua
@@ -311,6 +313,7 @@ Dal menu dell'icona nella tray:
 
 Nel pannello espanso il pulsante **Record wall** apre il pannello completo
 sotto la pillola dell'isola, con copertine, lista brani, giradischi e puntina.
+Puoi **cliccare o trascinare** una copertina (o il disco grande) sul piatto.
 Un clic **fuori dall'isola** chiude il Record Wall e l'isola; in alternativa
 **Chiudi** (o Esc) torna alla pillola.
 

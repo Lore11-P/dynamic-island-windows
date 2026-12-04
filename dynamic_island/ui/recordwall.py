@@ -124,10 +124,11 @@ class RecordWallView(QWidget):
         self._hover_track = -1
         self._source = "navidrome"
         self._drag_fraction: float | None = None
+        self._media_drag: dict | None = None
         self._angle = 0.0
         self._phase = 0.0
         self._status = ""
-        self._hint = t("Passa su un disco \u2014 clic per selezionare")
+        self._hint = t("Passa su un disco \u2014 clic o trascina sul piatto")
         self._albums_scroll = 0.0
         self._tracks_scroll = 0
         self._album_hits: list[tuple[QRectF, int]] = []
@@ -246,6 +247,7 @@ class RecordWallView(QWidget):
         self._paint_tracks(painter)
         self._paint_deck(painter)
         self._paint_rack(painter)
+        self._paint_media_drag(painter)
         painter.end()
 
     def _paint_wall(self, painter: QPainter) -> None:
@@ -869,6 +871,43 @@ class RecordWallView(QWidget):
                 QRectF(bar.left() + (bar.width() - bar.width() * ratio) * pos,
                        bar.top(), max(14.0, bar.width() * ratio), 2.0), 1, 1)
 
+    def _paint_media_drag(self, painter: QPainter) -> None:
+        drag = self._media_drag
+        if not drag or not drag.get("active"):
+            return
+        album = drag.get("album")
+        if album is None:
+            return
+        pos = drag.get("pos") or QPointF()
+        size = 88.0
+        cover = QRectF(pos.x() - size / 2.0, pos.y() - size / 2.0,
+                       size, size)
+        if self._deck.contains(pos):
+            painter.setPen(QPen(theme.ACCENT, 2.0))
+            painter.setBrush(theme.alpha(theme.ACCENT, 24))
+            painter.drawRoundedRect(self._deck.adjusted(2, 2, -2, -2), 14, 14)
+
+        disc = QRectF(cover.center().x() + 9.0,
+                      cover.center().y() - size * 0.54,
+                      size * 1.18, size * 1.18)
+        self._paint_vinyl(painter, disc, self.color_for(album),
+                          self._covers.get(album.cover_art), 0.0, False)
+        painter.setBrush(QColor(0, 0, 0, 80))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(cover.translated(0, 6).adjusted(-3, -3, 3, 3),
+                                10, 10)
+        pixmap = self._covers.get(album.cover_art)
+        if pixmap is not None:
+            painter.drawPixmap(
+                cover.toRect(),
+                _cover_crop(pixmap, max(64, int(size * self.devicePixelRatioF()))))
+        else:
+            self._paint_placeholder_cover(painter, cover, album,
+                                          self.color_for(album))
+        painter.setPen(QPen(theme.alpha(theme.TEXT, 60), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(cover.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
+
     # ------------------------------------------------------------ mouse
     def _album_at(self, pos: QPointF) -> int:
         for rect, index in reversed(self._album_hits):
@@ -902,6 +941,17 @@ class RecordWallView(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position()
+        if self._media_drag is not None:
+            drag = self._media_drag
+            drag["pos"] = pos
+            if not drag.get("active"):
+                start = drag.get("start") or pos
+                if ((pos - start).x() ** 2 + (pos - start).y() ** 2) >= 36.0:
+                    drag["active"] = True
+                    self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            if drag.get("active"):
+                self.update()
+                return
         if self._drag_fraction is not None:
             left = self._platter.left()
             width = max(1.0, self._platter.width())
@@ -955,14 +1005,49 @@ class RecordWallView(QWidget):
             self.track_activated.emit(track)
             return
         if self._sleeve.contains(pos):
-            self.toggle_requested.emit()
+            album = self.focus_album()
+            if album is not None:
+                self._media_drag = {
+                    "album": album,
+                    "start": pos,
+                    "pos": pos,
+                    "active": False,
+                    "origin": "sleeve",
+                }
+                self.setFocus()
+                self.update()
+            else:
+                self.toggle_requested.emit()
             return
         index = self._album_at(pos)
         if 0 <= index < len(self._albums):
-            self.album_activated.emit(self._albums[index])
+            self._media_drag = {
+                "album": self._albums[index],
+                "start": pos,
+                "pos": pos,
+                "active": False,
+                "origin": "rack",
+            }
+            self._hover = index
+            self.setFocus()
+            self.update()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        drag = self._media_drag
+        if drag is not None:
+            self._media_drag = None
+            if drag.get("active"):
+                if self._deck.contains(event.position()):
+                    self.album_activated.emit(drag.get("album"))
+            else:
+                if drag.get("origin") == "sleeve":
+                    self.toggle_requested.emit()
+                else:
+                    self.album_activated.emit(drag.get("album"))
+            self.unsetCursor()
+            self.update()
             return
         if self._drag_fraction is not None:
             index = self._drag_index()

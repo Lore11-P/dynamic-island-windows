@@ -397,6 +397,8 @@ EN: dict[str, str] = {
     "brano": "track",
     "Passa su un disco \u2014 clic per selezionare":
         "Hover a record \u2014 click to select",
+    "Passa su un disco \u2014 clic o trascina sul piatto":
+        "Hover a record \u2014 click or drag it onto the deck",
     "Legge solo gli album salvati nella tua libreria Spotify. "
     "Nessuna password: l'accesso avviene nel browser.":
         "Reads only the albums saved in your Spotify library. No password: "
