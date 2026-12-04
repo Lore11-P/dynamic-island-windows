@@ -1946,7 +1946,6 @@ class RecordWallDialog(Dialog):
             pass
         if self._embedded:
             self.view.set_playing(False)
-            self.hide()
             self.closed.emit()
             event.ignore()
             return

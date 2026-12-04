@@ -122,6 +122,14 @@ class Island(QWidget):
         self._map_pulses: list[dict] = []
         self._recordwall_view = False
         self._recordwall_controller = None
+        self._recordwall_close_active = False
+        self._recordwall_close_outside = False
+        self._recordwall_close_start = 0.0
+        self._recordwall_close_from_h = float(RECORDWALL_H)
+        self._recordwall_close_from_y = float(RECORDWALL_TOP)
+        self._recordwall_close_timer = QTimer(self)
+        self._recordwall_close_timer.setInterval(16)
+        self._recordwall_close_timer.timeout.connect(self._recordwall_close_tick)
         self._proc_sort = "cpu"
 
         self._last_touch = time.monotonic()
@@ -2933,6 +2941,9 @@ class Island(QWidget):
 
         self._cancel_auto_hide()
         self._map_view = False
+        self._recordwall_close_timer.stop()
+        self._recordwall_close_active = False
+        self._recordwall_close_outside = False
         if self._recordwall_controller is None:
             self._recordwall_controller = RecordWallDialog(self, embedded=True)
             self._recordwall_controller.hide()
@@ -2959,25 +2970,67 @@ class Island(QWidget):
         self.update()
 
     def close_recordwall(self) -> None:
-        """Hide the Record Wall and return to the normal island."""
+        """Animate the Record Wall down and return to the normal island."""
+        if self._recordwall_close_active:
+            return
         if not self._recordwall_view and self._recordwall_controller is None:
             return
         self._recordwall_view = False
-        if self._recordwall_controller is not None:
-            try:
-                self._recordwall_controller.stop_playback()
-                self._recordwall_controller.hide()
-            except RuntimeError:
-                self._recordwall_controller = None
-        self._pinned = False
+        controller = self._recordwall_controller
+        if controller is None or not controller.isVisible():
+            self.setFixedSize(WINDOW_W, WINDOW_H)
+            self._recordwall_close_outside = False
+            self._expanded = False
+            self._pinned = False
+            self.update()
+            return
+        try:
+            controller.stop_playback()
+        except Exception:
+            pass
         self._expanded = False
+        self._icons_only = False
+        self._pinned = False
+        self._leave_timer.stop()
+        self._recordwall_close_from_h = float(self.height())
+        self._recordwall_close_from_y = float(controller.y())
+        self._recordwall_close_start = time.monotonic()
+        self._recordwall_close_active = True
+        self._recordwall_close_timer.start()
+        self.update()
+
+    def _recordwall_close_tick(self) -> None:
+        controller = self._recordwall_controller
+        if controller is None:
+            self._recordwall_close_timer.stop()
+            self._recordwall_close_active = False
+            return
+        progress = min(1.0, (time.monotonic() - self._recordwall_close_start)
+                       / 0.26)
+        eased = 1.0 - (1.0 - progress) ** 3
+        height = int(round(self._recordwall_close_from_h
+                           + (WINDOW_H - self._recordwall_close_from_h) * eased))
+        y = int(round(self._recordwall_close_from_y
+                      + (WINDOW_H + 30 - self._recordwall_close_from_y) * eased))
+        self.setFixedSize(WINDOW_W, max(WINDOW_H, height))
+        controller.move(20, y)
+        if progress < 1.0:
+            self.update()
+            return
+        self._recordwall_close_timer.stop()
+        self._recordwall_close_active = False
+        controller.hide()
         self.setFixedSize(WINDOW_W, WINDOW_H)
         was_visible = self.isVisible()
         if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
             if was_visible:
                 self.show()
-        self._update_input_mask(*self._rects())
+        if self._recordwall_close_outside:
+            self._recordwall_close_outside = False
+            if was_visible:
+                self.setWindowOpacity(1.0)
+                self._fade_out()
         self.update()
 
     def open_timers(self) -> None:
@@ -3310,7 +3363,9 @@ class Island(QWidget):
 
     def _dismiss_outside(self) -> None:
         if self._recordwall_view:
+            self._recordwall_close_outside = True
             self.close_recordwall()
+            return
         self._hover = False
         self._hover_timer.stop()
         self._leave_timer.stop()
