@@ -2576,6 +2576,10 @@ class Island(QWidget):
         if (event.type() == QEvent.Type.WindowDeactivate
                 and self._recordwall_view
                 and QApplication.activePopupWidget() is None):
+            controller = self._recordwall_controller
+            if (controller is not None
+                    and getattr(controller, "_spotify_flow", None) is not None):
+                return super().event(event)
             self._dismiss_outside()
         return super().event(event)
 
