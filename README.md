@@ -309,6 +309,10 @@ Dal menu dell'icona nella tray:
 - Controlla aggiornamenti… / Aggiorna a v…
 - Esci
 
+Nel pannello espanso il pulsante **Record wall** apre la striscia compatta
+sotto le tre sezioni; **Config** apre il pannello completo per scegliere
+Sonora/Spotify e riconfigurare gli account.
+
 `Ctrl+Alt+Space` apre la barra dei comandi su Windows; su Linux il tasto globale
 non viene registrato e la barra si apre dal menu. Digita per filtrare, Invio
 esegue, Esc chiude; la scorciatoia si cambia in **Impostazioni → Contenuti**.

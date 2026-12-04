@@ -2919,6 +2919,9 @@ class Island(QWidget):
         self._cancel_auto_hide()
         self._map_view = False
         controller = self._recordwall_session()
+        if (self._recordwall_controller is not None
+                and self._recordwall_controller.isVisible()):
+            self._recordwall_controller.hide()
         if self._recordwall_strip is None:
             self._recordwall_strip = RecordWallStrip(controller, self)
             self._recordwall_strip.configure_requested.connect(
