@@ -311,7 +311,8 @@ Dal menu dell'icona nella tray:
 
 Nel pannello espanso il pulsante **Record wall** apre il pannello completo
 sotto la pillola dell'isola, con copertine, lista brani, giradischi e puntina.
-**Chiudi** (o Esc) torna alla pillola; lo stesso pulsante richiude il pannello.
+Un clic **fuori dall'isola** chiude il Record Wall e l'isola; in alternativa
+**Chiudi** (o Esc) torna alla pillola.
 
 `Ctrl+Alt+Space` apre la barra dei comandi su Windows; su Linux il tasto globale
 non viene registrato e la barra si apre dal menu. Digita per filtrare, Invio
@@ -588,8 +589,9 @@ docs/preview.png      anteprima
   secondi: non c'è seek. Se il codec del file non è supportato da
   QtMultimedia, aggiungi la transcodifica lato Sonora. Il Record Wall si apre
   sotto la pillola dell'isola, senza finestre separate, dal pulsante **Record
-  wall**; il pannello completo ha **Chiudi** (o Esc) per tornare alla pillola.
-  La sorgente Sonora/Spotify si sceglie nell'header del pannello.
+  wall**; un clic fuori dall'isola lo chiude (e nasconde l'isola), mentre
+  **Chiudi** o Esc torna alla pillola. La sorgente Sonora/Spotify si sceglie
+  nell'header del pannello.
 - **Calendario** — solo `RRULE` `DAILY`/`WEEKLY`; `BYDAY` non viene espanso (una
   sola occorrenza), `RECURRENCE-ID` non è supportato e `EXDATE` è basico. Orizzonte
   30 giorni, file fino a 5 MB, URL senza autenticazione. Gli alias `TZID` Windows

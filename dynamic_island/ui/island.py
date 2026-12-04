@@ -3284,8 +3284,7 @@ class Island(QWidget):
             return
         if (not self.isVisible() or self._user_hidden or self._inside_press
                 or self._dialog_open or self._dropping or self._drag_out
-                or self._focus_mode or self._convert_wheel is not None
-                or self._recordwall_view):
+                or self._focus_mode or self._convert_wheel is not None):
             return
         pos = QCursor.pos()
         try:
@@ -3299,6 +3298,8 @@ class Island(QWidget):
             self._dismiss_outside()
 
     def _dismiss_outside(self) -> None:
+        if self._recordwall_view:
+            self.close_recordwall()
         self._hover = False
         self._hover_timer.stop()
         self._leave_timer.stop()
@@ -3368,6 +3369,9 @@ class Island(QWidget):
             return False
 
     def _hit(self, pos: QPointF) -> bool:
+        if (self._recordwall_view and self._recordwall_controller is not None
+                and QRectF(self._recordwall_controller.geometry()).contains(pos)):
+            return True
         pill, circle = self._pill_rect, self._circle_rect
         if pill.isNull():
             pill, circle = self._rects()
