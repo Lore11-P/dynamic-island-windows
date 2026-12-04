@@ -119,9 +119,6 @@ class Island(QWidget):
         self._map_session_id: str | None = None
         self._map_pulses: list[dict] = []
         self._recordwall_view = False
-        self._recordwall_full = False
-        self._recordwall = None
-        self._recordwall_strip = None
         self._recordwall_controller = None
         self._proc_sort = "cpu"
 
@@ -2575,11 +2572,9 @@ class Island(QWidget):
     def _raise_recordwall(self) -> None:
         if not self._recordwall_view:
             return
-        target = (self._recordwall_controller if self._recordwall_full
-                  else self._recordwall_strip)
-        if target is not None:
-            target.show()
-            target.raise_()
+        if self._recordwall_controller is not None:
+            self._recordwall_controller.show()
+            self._recordwall_controller.raise_()
 
     def enterEvent(self, event) -> None:
         self._cancel_auto_hide()
@@ -2913,58 +2908,16 @@ class Island(QWidget):
             self._last_touch = time.monotonic()
 
     def open_recordwall(self) -> None:
-        """Show the compact Record Wall strip below the island sections."""
-        from .recordwall_strip import STRIP_H, RecordWallStrip
+        """Show the full Record Wall panel inside the island."""
+        from .recordwall import PANEL_H, PANEL_W, RecordWallDialog
 
         self._cancel_auto_hide()
         self._map_view = False
-        controller = self._recordwall_session()
-        if (self._recordwall_controller is not None
-                and self._recordwall_controller.isVisible()):
-            self._recordwall_controller.hide()
-        if self._recordwall_strip is None:
-            self._recordwall_strip = RecordWallStrip(controller, self)
-            self._recordwall_strip.configure_requested.connect(
-                self.open_recordwall_full)
-            self._recordwall_strip.hide()
-        self._recordwall_view = True
-        self._recordwall_full = False
-        self._expanded = True
-        self._pinned = True
-        self._leave_timer.stop()
-        was_visible = self.isVisible()
-        if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
-            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
-            if was_visible:
-                self.show()
-        _blocks, height, _width = self._layout()
-        strip_w = min(1360, self.width() - 40)
-        strip_y = min(self.height() - STRIP_H - 4,
-                      max(10, 10 + int(height) + 10))
-        self._recordwall_strip.setGeometry(
-            (self.width() - strip_w) // 2, strip_y, strip_w, STRIP_H)
-        self._recordwall_strip.show()
-        self._recordwall_strip.raise_()
-        self._update_input_mask(*self._rects())
-        self.update()
-
-    def _recordwall_session(self):
-        from .recordwall import RecordWallDialog
-
         if self._recordwall_controller is None:
             self._recordwall_controller = RecordWallDialog(self, embedded=True)
             self._recordwall_controller.hide()
-            self._recordwall_controller.closed.connect(self._recordwall_closed)
-        return self._recordwall_controller
-
-    def open_recordwall_full(self) -> None:
-        """Show the full Record Wall for connection/source configuration."""
-        self._cancel_auto_hide()
-        controller = self._recordwall_session()
-        if self._recordwall_strip is not None:
-            self._recordwall_strip.hide()
+            self._recordwall_controller.closed.connect(self.close_recordwall)
         self._recordwall_view = True
-        self._recordwall_full = True
         self._expanded = True
         self._pinned = True
         self._leave_timer.stop()
@@ -2973,37 +2926,23 @@ class Island(QWidget):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
             if was_visible:
                 self.show()
-        controller.setGeometry(20, 10, 1360, 580)
-        controller.show()
-        controller.raise_()
+        self._recordwall_controller.setGeometry(
+            max(0, (self.width() - PANEL_W) // 2),
+            max(0, (self.height() - PANEL_H) // 2),
+            PANEL_W, PANEL_H)
+        self._recordwall_controller.show()
+        self._recordwall_controller.setVisible(True)
+        self._recordwall_controller.raise_()
         self.activateWindow()
-        controller.view.setFocus()
-        self.update()
-
-    def _recordwall_closed(self) -> None:
-        if self._recordwall_controller is not None:
-            self._recordwall_controller.hide()
-        if not self._recordwall_view:
-            return
-        self._recordwall_full = False
-        was_visible = self.isVisible()
-        if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
-            self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)
-            if was_visible:
-                self.show()
-        if self._recordwall_strip is not None:
-            self._recordwall_strip.show()
-            self._recordwall_strip.raise_()
+        self._recordwall_controller.view.setFocus()
+        self._update_input_mask(*self._rects())
         self.update()
 
     def close_recordwall(self) -> None:
-        """Hide the Record Wall strip and keep the normal island sections."""
-        if not self._recordwall_view and self._recordwall_strip is None:
+        """Hide the Record Wall and return to the normal island."""
+        if not self._recordwall_view and self._recordwall_controller is None:
             return
         self._recordwall_view = False
-        self._recordwall_full = False
-        if self._recordwall_strip is not None:
-            self._recordwall_strip.hide()
         if self._recordwall_controller is not None:
             try:
                 self._recordwall_controller.stop_playback()
@@ -3011,7 +2950,7 @@ class Island(QWidget):
             except RuntimeError:
                 self._recordwall_controller = None
         self._pinned = False
-        self._expanded = True
+        self._expanded = False
         was_visible = self.isVisible()
         if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)

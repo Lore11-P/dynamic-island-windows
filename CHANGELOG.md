@@ -18,10 +18,9 @@
   token OAuth in `tokens.dat` cifrati con DPAPI, cartella con ACL solo
   utente/SYSTEM. I vecchi file in `%APPDATA%\DynamicIsland` vengono migrati e
   rimossi.
-- **Record Wall nell'isola** — pulsante centrale "Record wall", striscia
-  compatta sotto le tre sezioni con copertine, chip brani e controlli tondi;
-  pannello completo per configurare Sonora/Spotify. Altezza 1400x600, nessuna
-  finestra separata.
+- **Record Wall nell'isola** — pulsante centrale "Record wall" che apre il
+  pannello completo con giradischi, copertine e lista brani; "Chiudi" o Esc
+  torna all'isola. Nessuna finestra separata.
 - **Approvazioni OpenCode V2** — plugin server nativo con
   `ctx.permission.hook("evaluate")`: Consenti/Nega dall'isola, fallback al prompt
   OpenCode se l'isola non risponde, nessun auto-allow; il vecchio script V1

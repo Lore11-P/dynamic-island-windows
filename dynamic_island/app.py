@@ -384,6 +384,9 @@ def main() -> None:
             tray.showMessage(t("Concentrazione attiva"),
                              t("L'isola resta nascosta. Disattivala dal menu della tray."))
             return
+        if island._recordwall_view:
+            island.close_recordwall()
+            return
         show_island()
         island.open_recordwall()
 
