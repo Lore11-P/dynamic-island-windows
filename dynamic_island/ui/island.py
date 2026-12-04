@@ -30,6 +30,8 @@ TOP = 10
 GAP = 8
 MAX_W = 1360
 MAX_CARD_H = WINDOW_H - TOP - 24
+RECORDWALL_TOP = 70
+RECORDWALL_H = RECORDWALL_TOP + 580 + 12
 
 MAP_SOURCES = ("", "opencode", "claude", "codex", "cursor")
 MAP_SOURCE_LABELS = {
@@ -2543,7 +2545,8 @@ class Island(QWidget):
     # ------------------------------------------------------------- events
     def _expand_from_hover(self) -> None:
         if (self._focus_mode or self._notification is not None
-                or not self._hover or self._expanded):
+                or not self._hover or self._expanded
+                or self._recordwall_view):
             return
         if not self._ongoing_items():
             return
@@ -2572,7 +2575,11 @@ class Island(QWidget):
     def _raise_recordwall(self) -> None:
         if not self._recordwall_view:
             return
+        if self.height() != RECORDWALL_H:
+            self.setFixedSize(WINDOW_W, RECORDWALL_H)
         if self._recordwall_controller is not None:
+            self._recordwall_controller.setGeometry(
+                20, RECORDWALL_TOP, 1360, 580)
             self._recordwall_controller.show()
             self._recordwall_controller.raise_()
 
@@ -2629,6 +2636,8 @@ class Island(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._recordwall_view:
             return
         if self._focus_mode:
             self.set_focus_mode(False)
@@ -2909,7 +2918,7 @@ class Island(QWidget):
 
     def open_recordwall(self) -> None:
         """Show the full Record Wall panel inside the island."""
-        from .recordwall import PANEL_H, PANEL_W, RecordWallDialog
+        from .recordwall import RecordWallDialog
 
         self._cancel_auto_hide()
         self._map_view = False
@@ -2918,18 +2927,18 @@ class Island(QWidget):
             self._recordwall_controller.hide()
             self._recordwall_controller.closed.connect(self.close_recordwall)
         self._recordwall_view = True
-        self._expanded = True
+        self._expanded = False
+        self._icons_only = False
         self._pinned = True
         self._leave_timer.stop()
         was_visible = self.isVisible()
+        self.setFixedSize(WINDOW_W, RECORDWALL_H)
         if self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus:
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, False)
             if was_visible:
                 self.show()
         self._recordwall_controller.setGeometry(
-            max(0, (self.width() - PANEL_W) // 2),
-            max(0, (self.height() - PANEL_H) // 2),
-            PANEL_W, PANEL_H)
+            20, RECORDWALL_TOP, 1360, 580)
         self._recordwall_controller.show()
         self._recordwall_controller.setVisible(True)
         self._recordwall_controller.raise_()
@@ -2951,6 +2960,7 @@ class Island(QWidget):
                 self._recordwall_controller = None
         self._pinned = False
         self._expanded = False
+        self.setFixedSize(WINDOW_W, WINDOW_H)
         was_visible = self.isVisible()
         if not (self.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus):
             self.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus, True)

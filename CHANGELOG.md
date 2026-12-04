@@ -19,8 +19,8 @@
   utente/SYSTEM. I vecchi file in `%APPDATA%\DynamicIsland` vengono migrati e
   rimossi.
 - **Record Wall nell'isola** — pulsante centrale "Record wall" che apre il
-  pannello completo con giradischi, copertine e lista brani; "Chiudi" o Esc
-  torna all'isola. Nessuna finestra separata.
+  pannello completo **sotto la pillola** con giradischi, copertine e lista
+  brani; "Chiudi" o Esc torna alla pillola. Nessuna finestra separata.
 - **Approvazioni OpenCode V2** — plugin server nativo con
   `ctx.permission.hook("evaluate")`: Consenti/Nega dall'isola, fallback al prompt
   OpenCode se l'isola non risponde, nessun auto-allow; il vecchio script V1

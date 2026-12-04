@@ -72,9 +72,9 @@ agenti di coding, file e stato del sistema. Funziona su Windows e Linux (X11).
   shelf; HTTP con token (non cifrato), 10 minuti, solo a finestra aperta.
 - **Record Wall** — muro dei dischi nativo (QPainter, niente web view) con
   sorgente **Sonora (Navidrome)** o **Spotify**: pulsante **Record wall** al
-  centro dell'isola e pannello completo con copertine, lista brani, giradischi
-  e puntina trascinabile. Con Spotify mostra gli album salvati e apre
-  album/brani nell'app Spotify.
+  centro dell'isola e pannello completo che si apre **sotto la pillola**, con
+  copertine, lista brani, giradischi e puntina trascinabile. Con Spotify mostra
+  gli album salvati e apre album/brani nell'app Spotify.
 - **Comandi** — barra filtrabile con `Ctrl+Alt+Space` su Windows (o dal menu),
   scorciatoia configurabile.
 - **Impostazioni** — finestra GUI con temi Notte / Chiaro / Vetro e lingua
@@ -309,9 +309,9 @@ Dal menu dell'icona nella tray:
 - Controlla aggiornamenti… / Aggiorna a v…
 - Esci
 
-Nel pannello espanso il pulsante **Record wall** apre il pannello completo con
-copertine, lista brani, giradischi e puntina. **Chiudi** (o Esc) torna all'isola;
-lo stesso pulsante richiude il pannello.
+Nel pannello espanso il pulsante **Record wall** apre il pannello completo
+sotto la pillola dell'isola, con copertine, lista brani, giradischi e puntina.
+**Chiudi** (o Esc) torna alla pillola; lo stesso pulsante richiude il pannello.
 
 `Ctrl+Alt+Space` apre la barra dei comandi su Windows; su Linux il tasto globale
 non viene registrato e la barra si apre dal menu. Digita per filtrare, Invio
@@ -587,9 +587,9 @@ docs/preview.png      anteprima
   `Desktop\API keys\spotify\GUIDA.txt`. La puntina sceglie il brano, non i
   secondi: non c'è seek. Se il codec del file non è supportato da
   QtMultimedia, aggiungi la transcodifica lato Sonora. Il Record Wall si apre
-  dentro l'isola, senza finestre separate, dal pulsante **Record wall**; il
-  pannello completo ha **Chiudi** (o Esc) per tornare alla pillola. La sorgente
-  Sonora/Spotify si sceglie nell'header del pannello.
+  sotto la pillola dell'isola, senza finestre separate, dal pulsante **Record
+  wall**; il pannello completo ha **Chiudi** (o Esc) per tornare alla pillola.
+  La sorgente Sonora/Spotify si sceglie nell'header del pannello.
 - **Calendario** — solo `RRULE` `DAILY`/`WEEKLY`; `BYDAY` non viene espanso (una
   sola occorrenza), `RECURRENCE-ID` non è supportato e `EXDATE` è basico. Orizzonte
   30 giorni, file fino a 5 MB, URL senza autenticazione. Gli alias `TZID` Windows
